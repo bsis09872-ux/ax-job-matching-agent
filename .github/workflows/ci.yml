@@ -1,0 +1,96 @@
+name: Code Quality
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: code-quality-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  code-quality:
+    name: Code Quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Ruff lint
+        run: uvx ruff check . .github/scripts
+
+      - name: Ruff format check
+        run: uvx ruff format --check . .github/scripts
+
+      - name: Validate dependencies
+        shell: bash
+        run: |
+          if [[ -f pyproject.toml && -f uv.lock ]]; then
+            uv lock --check
+            uv sync --locked
+          elif [[ -f pyproject.toml || -f uv.lock ]]; then
+            echo "ERROR: Both pyproject.toml and uv.lock are required."
+            exit 1
+          else
+            echo "SKIP: Dependency files are not configured yet."
+          fi
+
+      - name: Run tests
+        shell: bash
+        run: |
+          if find agent/tests -type f \
+            \( -name 'test_*.py' -o -name '*_test.py' \) \
+            -print -quit | grep -q .; then
+
+            if [[ ! -f pyproject.toml || ! -f uv.lock ]]; then
+              echo "ERROR: Configure project dependencies first."
+              exit 1
+            fi
+
+            uv run --locked pytest agent/tests -q
+          else
+            echo "SKIP: No test files found."
+          fi
+
+      - name: Check private files
+        shell: bash
+        run: |
+          if [[ -n "$(git ls-files private-docs/)" ]]; then
+            echo "ERROR: Private documents must not be tracked."
+            exit 1
+          fi
+
+          echo "Private document check passed."
+
+      - name: Validate GitHub Actions
+        run: |
+          docker run --rm \
+            -v "$PWD:/repo" \
+            -w /repo \
+            rhysd/actionlint:1.7.7
+
+      - name: Scan for secrets
+        run: |
+          docker run --rm \
+            -v "$PWD:/repo" \
+            zricethezav/gitleaks:v8.24.2 \
+            git /repo --redact --exit-code 1
