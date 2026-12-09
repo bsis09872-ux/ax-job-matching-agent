@@ -19,11 +19,61 @@ AI 기반 직무 적합성 분석 및 지원자 평가 에이전트 프로젝트
 
 ## 기술 스택
 
-- Python
-- Pydantic
-- Langfuse
-- 에이전트 오케스트레이션 프레임워크: TBD
-- 기타 개발 및 배포 환경: TBD
+| 구분                    | 기술           |
+| ----------------------- | -------------- |
+| 실행 환경               | Python 3.13    |
+| 패키지 관리             | uv             |
+| 에이전트 오케스트레이션 | LangGraph      |
+| LLM 프레임워크          | LangChain      |
+| 데이터 검증             | Pydantic       |
+| 프롬프트 및 관측 관리   | Langfuse       |
+| 코드 품질               | Ruff           |
+| 테스트                  | Pytest         |
+| CI                      | GitHub Actions |
+| 모델 및 배포 환경       | TBD            |
+
+## 개발 환경 설정
+
+### 초기 설정
+
+Python 실행 환경과 프로젝트 의존성을 설치합니다.
+
+    uv sync
+
+설치 상태를 확인합니다.
+
+    uv run python --version
+    uv tree --depth 1
+
+### 패키지 관리
+
+- 일반 패키지 추가: `uv add <package>`
+- 개발용 패키지 추가: `uv add --dev <package>`
+- 패키지 제거: `uv remove <package>`
+- 의존성 동기화: `uv sync`
+- Lock 파일 기준 설치: `uv sync --locked`
+
+공통 의존성 변경은 chore 브랜치에서 진행하며,
+pyproject.toml과 uv.lock을 함께 커밋합니다.
+
+### 로컬 코드 검증
+
+PR 생성 전 다음 명령어를 실행합니다.
+
+    uv run ruff check . .github/scripts
+    uv run ruff format --check . .github/scripts
+
+자동 수정이 필요한 경우:
+
+    uv run ruff check . .github/scripts --fix
+    uv run ruff format . .github/scripts
+
+### 환경변수 관리
+
+필요한 경우 .env.example을 복사하여 .env를 생성합니다.
+실제 인증 정보는 Git에 커밋하지 않습니다.
+
+세부 CI 검증 규칙은 [CI Guide](guides/ci-guide.md)를 참고합니다.
 
 ## 협업 가이드
 
