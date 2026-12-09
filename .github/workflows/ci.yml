@@ -35,24 +35,16 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v6
 
+      - name: Validate dependencies
+        run: |
+          uv lock --check
+          uv sync --locked
+
       - name: Ruff lint
-        run: uvx ruff check . .github/scripts
+        run: uv run --locked --no-sync ruff check . .github/scripts
 
       - name: Ruff format check
-        run: uvx ruff format --check . .github/scripts
-
-      - name: Validate dependencies
-        shell: bash
-        run: |
-          if [[ -f pyproject.toml && -f uv.lock ]]; then
-            uv lock --check
-            uv sync --locked
-          elif [[ -f pyproject.toml || -f uv.lock ]]; then
-            echo "ERROR: Both pyproject.toml and uv.lock are required."
-            exit 1
-          else
-            echo "SKIP: Dependency files are not configured yet."
-          fi
+        run: uv run --locked --no-sync ruff format --check . .github/scripts
 
       - name: Run tests
         shell: bash
@@ -60,13 +52,7 @@ jobs:
           if find agent/tests -type f \
             \( -name 'test_*.py' -o -name '*_test.py' \) \
             -print -quit | grep -q .; then
-
-            if [[ ! -f pyproject.toml || ! -f uv.lock ]]; then
-              echo "ERROR: Configure project dependencies first."
-              exit 1
-            fi
-
-            uv run --locked pytest agent/tests -q
+            uv run --locked --no-sync pytest agent/tests -q
           else
             echo "SKIP: No test files found."
           fi

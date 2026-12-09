@@ -76,13 +76,13 @@ Python 및 uv가 설치된 환경에서 실행합니다.
 ### Lint 검사
 
 ```bash
-uvx ruff check . .github/scripts
+uv run ruff . .github/scripts
 ```
 
 ### Lint 자동 수정
 
 ```bash
-uvx ruff check . .github/scripts --fix
+uv run ruff . .github/scripts --fix
 ```
 
 ### Format 검사
