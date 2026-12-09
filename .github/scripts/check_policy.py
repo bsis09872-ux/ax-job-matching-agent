@@ -4,7 +4,6 @@ import subprocess
 import sys
 from pathlib import PurePosixPath
 
-
 BRANCH_PATTERN = re.compile(
     r"^(lab|agent|chore)/[a-z0-9]+(?:-[a-z0-9]+)*$"
 )

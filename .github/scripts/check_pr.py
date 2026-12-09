@@ -4,7 +4,6 @@ import re
 import sys
 from pathlib import Path
 
-
 REQUIRED_CHECKS = (
     "변경 파일 및 내용을 직접 확인했습니다.",
     "브랜치 및 폴더 관리 규칙을 준수했습니다.",
