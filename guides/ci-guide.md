@@ -1,0 +1,179 @@
+# CI Guide
+
+## 1. 목적
+
+GitHub Actions를 활용하여 협업 규칙, 코드 품질 및 보안을
+자동으로 검증합니다.
+
+CI는 코드의 정상 작동과 일관성을 검증하기 위한 것이며,
+자동 배포(CD)는 현재 적용하지 않습니다.
+
+## 2. Workflow 구성
+
+| Workflow          | 역할                                 |
+| ----------------- | ------------------------------------ |
+| Repository Policy | 브랜치, 변경 경로, PR 검증           |
+| Code Quality      | 코드 품질, 테스트, 의존성, 보안 검증 |
+
+## 3. Repository Policy
+
+### 브랜치 및 변경 경로
+
+| 브랜치   | 변경 허용 범위                           |
+| -------- | ---------------------------------------- |
+| lab/\*   | lab/                                     |
+| agent/\* | agent/                                   |
+| chore/\* | .github/, guides/, 지정된 루트 공통 파일 |
+
+- 브랜치 이름은 소문자 kebab-case를 사용합니다.
+- 모든 작업 브랜치는 최신 main에서 분기합니다.
+- Pull Request의 대상 브랜치는 main입니다.
+- 파일 이동 및 삭제도 변경 경로 검증에 포함됩니다.
+
+### Self Review
+
+PR 작성자는 변경 내용을 검토한 후
+PR Template의 Self Review 항목을 체크합니다.
+
+모든 필수 항목을 체크해야 Repository Policy 검사를 통과합니다.
+
+추가 커밋을 Push한 경우 변경 내용을 다시 검토합니다.
+체크리스트는 실제 리뷰 품질을 보장하지 않습니다.
+
+## 4. Code Quality
+
+| 검사          | 도구       | 목적                            |
+| ------------- | ---------- | ------------------------------- |
+| Lint          | Ruff       | 코드 스타일 및 잠재적 오류 검사 |
+| Format        | Ruff       | 코드 형식 통일                  |
+| Dependency    | uv         | 의존성 및 Lock 파일 검증        |
+| Test          | Pytest     | 서비스 코드 검증                |
+| Workflow      | Actionlint | GitHub Actions 문법 검사        |
+| Security      | Gitleaks   | 비밀정보 검출                   |
+| Private Files | Git        | 비공개 폴더 추적 여부 검사      |
+
+의존성 파일이나 테스트가 아직 없는 경우
+해당 검사는 생략됩니다.
+
+현재 Python 3.13을 잠정 기준으로 사용합니다.
+
+## 5. 자동 실행 조건
+
+| 이벤트                  | Repository Policy | Code Quality |
+| ----------------------- | ----------------- | ------------ |
+| PR 생성                 | O                 | O            |
+| PR에 추가 Push          | O                 | O            |
+| PR 본문 수정            | O                 | X            |
+| PR 재오픈               | O                 | O            |
+| Draft PR 검토 준비 완료 | O                 | O            |
+| main 반영               | X                 | O            |
+| 수동 실행               | X                 | O            |
+
+## 6. 로컬 코드 검증
+
+Python 및 uv가 설치된 환경에서 실행합니다.
+
+### Lint 검사
+
+```bash
+uvx ruff check . .github/scripts
+```
+
+### Lint 자동 수정
+
+```bash
+uvx ruff check . .github/scripts --fix
+```
+
+### Format 검사
+
+```bash
+uvx ruff format --check . .github/scripts
+```
+
+### Format 적용
+
+```bash
+uvx ruff format . .github/scripts
+```
+
+자동 수정 후에는 변경 내용을 확인합니다.
+
+### 의존성 검사
+
+pyproject.toml과 uv.lock이 구성된 이후 사용합니다.
+
+```bash
+uv lock --check
+uv sync --locked
+```
+
+### 테스트
+
+테스트 환경이 구성된 이후 사용합니다.
+
+```bash
+uv run --locked pytest agent/tests -q
+```
+
+## 7. CI 실패 시 해결 방법
+
+| 오류                  | 해결 방법                          |
+| --------------------- | ---------------------------------- |
+| Invalid branch name   | 브랜치 이름 확인                   |
+| Disallowed path       | 작업 범위에 맞게 변경 파일 분리    |
+| Unchecked or missing  | PR Self Review 항목 확인           |
+| Ruff lint failure     | Lint 오류 수정                     |
+| Ruff format failure   | Ruff Format 적용                   |
+| Dependency failure    | pyproject.toml 및 uv.lock 확인     |
+| Test failure          | 실패한 테스트 및 코드 수정         |
+| Actionlint failure    | Workflow YAML 문법 수정            |
+| Private file detected | Git 추적 대상에서 제외             |
+| Secret detected       | 노출된 인증 정보 폐기 및 이력 확인 |
+
+CI 실패 시 GitHub PR의 Checks 탭에서 실행 로그를 확인합니다.
+
+오류를 수정하고 동일한 작업 브랜치에 Push하면
+CI가 다시 실행됩니다.
+
+## 8. 보안 원칙
+
+- API Key 및 실제 지원자 개인정보를 커밋하지 않습니다.
+- private-docs/는 Git 추적 대상에서 제외합니다.
+- CI에 불필요한 쓰기 권한을 부여하지 않습니다.
+- 일반 CI에서 실제 LLM API를 호출하지 않습니다.
+- LLM 관련 단위 테스트에는 Mock 사용을 권장합니다.
+- 노출된 인증 정보는 파일 삭제만으로 해결되지 않습니다.
+
+## 9. Merge 조건
+
+Required Status Checks 연동 완료 후에는 다음 검사를
+모두 통과해야 main으로 병합할 수 있습니다.
+
+- Repository Policy
+- Code Quality
+
+CI는 자동으로 코드를 수정하거나 Merge하지 않습니다.
+
+## 10. 향후 확장
+
+서비스 구현에 따라 다음 검증을 추가할 수 있습니다.
+
+- Pydantic 스키마 검증
+- LangGraph 노드 및 워크플로 테스트
+- FastAPI API 테스트
+- PostgreSQL 통합 테스트
+- Langfuse 기반 평가
+- LLM 평가 회귀 테스트
+- 자동 배포(CD)
+
+LLM을 실제로 호출하는 평가는 비용 및 실행 시간을 고려하여
+일반 CI와 분리하는 것을 원칙으로 합니다.
+
+## 관련 문서
+
+- [Git Workflow](git-workflow.md)
+- [Code Convention](code-convention.md)
+- [Commit Convention](commit-convention.md)
+- [Langfuse Guide](langfuse-guide.md)
+- [Repository & Collaboration Guide](../CONTRIBUTING.md)

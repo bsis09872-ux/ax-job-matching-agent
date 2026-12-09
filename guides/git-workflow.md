@@ -6,12 +6,12 @@ GitHub Flow를 기반으로 main 단일 통합 브랜치를 운영합니다.
 
 dev 브랜치는 사용하지 않습니다.
 
-| 브랜치 | 역할 |
-|---|---|
-| main | 최종 통합 브랜치 |
-| lab/* | 조사, 문서, 설계, 실험 |
-| agent/* | 서비스 개발 |
-| chore/* | 협업 가이드, 공통 설정, CI |
+| 브랜치   | 역할                       |
+| -------- | -------------------------- |
+| main     | 최종 통합 브랜치           |
+| lab/\*   | 조사, 문서, 설계, 실험     |
+| agent/\* | 서비스 개발                |
+| chore/\* | 협업 가이드, 공통 설정, CI |
 
 브랜치 이름은 소문자 kebab-case를 권장합니다.
 
@@ -30,7 +30,7 @@ dev 브랜치는 사용하지 않습니다.
 허용되지 않은 이름의 브랜치 생성과 업데이트를 차단합니다.
 
 - Include: All branches
-- Exclude: main, lab/*, agent/*, chore/*
+- Exclude: main, lab/_, agent/_, chore/\*
 - Restrict creations: ON
 - Restrict updates: ON
 - Restrict deletions: OFF
@@ -117,3 +117,22 @@ git branch -d agent/feat-example
 - 공통 환경 변경 전 팀원과 협의
 
 [커밋 메시지 규칙](commit-convention.md)
+
+## 8. CI 검증
+
+Pull Request 생성 시 다음 Workflow가 자동으로 실행됩니다.
+
+- Repository Policy
+- Code Quality
+
+검증 실패 시 PR의 Checks 탭에서 원인을 확인하고
+동일한 작업 브랜치에서 수정 후 다시 Push합니다.
+
+PR의 Self Review 항목을 수정하면
+Repository Policy 검사가 다시 실행됩니다.
+
+Required Status Checks 활성화 후에는
+모든 필수 검사를 통과해야 Merge할 수 있습니다.
+
+세부 검증 항목 및 실행 방법은
+[CI Guide](ci-guide.md)를 참고합니다.

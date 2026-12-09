@@ -34,16 +34,16 @@ ax-job-matching-agent/
 
 ## 3. 작업 영역
 
-| 영역 | 관리 대상 | 브랜치 |
-|---|---|---|
-| lab/docs | 기획, 회의록, 설계, 스키마 | lab/* |
-| lab/research | 기업 및 직무 조사자료 | lab/* |
-| agent/src | 서비스 코드 | agent/* |
-| agent/data | 실행용 및 평가용 데이터 | agent/* |
-| agent/tests | 서비스 테스트 | agent/* |
-| guides | 협업 규칙 | chore/* |
-| .github 및 루트 설정 | 공통 환경 및 CI | chore/* |
-| private-docs | 공개 불가 자료 | Git 제외 |
+| 영역                 | 관리 대상                  | 브랜치   |
+| -------------------- | -------------------------- | -------- |
+| lab/docs             | 기획, 회의록, 설계, 스키마 | lab/\*   |
+| lab/research         | 기업 및 직무 조사자료      | lab/\*   |
+| agent/src            | 서비스 코드                | agent/\* |
+| agent/data           | 실행용 및 평가용 데이터    | agent/\* |
+| agent/tests          | 서비스 테스트              | agent/\* |
+| guides               | 협업 규칙                  | chore/\* |
+| .github 및 루트 설정 | 공통 환경 및 CI            | chore/\* |
+| private-docs         | 공개 불가 자료             | Git 제외 |
 
 실험 폴더 및 추가 하위 폴더는 실제 필요성이 발생하면 생성합니다.
 
@@ -81,10 +81,48 @@ Clone 후 필요하면 private-docs/를 직접 생성합니다.
 - [Code Convention](guides/code-convention.md)
 - [Commit Convention](guides/commit-convention.md)
 - [Langfuse Guide](guides/langfuse-guide.md)
+- [CI Guide](guides/ci-guide.md)
 
-## 7. 자동화 상태
+## 7. 자동화 및 검증
 
-브랜치 이름 제한 및 main 보호 Ruleset을 적용합니다.
+GitHub Rulesets와 GitHub Actions를 활용하여
+협업 규칙과 코드 품질을 관리합니다.
 
-변경 경로 검증, Self Review 검증, Lint 및 테스트 CI는
-후속 작업에서 구축할 예정입니다.
+### GitHub Rulesets
+
+- 허용된 이름의 브랜치만 생성 및 업데이트 가능
+- main 직접 Push, Force Push 및 삭제 금지
+- Pull Request를 통한 main 반영 필수
+
+### GitHub Actions
+
+- 브랜치 이름 및 변경 경로 검증
+- PR 대상 및 Self Review 검증
+- Ruff Lint 및 Format 검사
+- uv 의존성 및 Lock 파일 검증
+- Pytest 단위 테스트
+- Actionlint Workflow 문법 검사
+- Gitleaks 비밀정보 검출
+- private-docs 추적 여부 검사
+
+CI 구축 및 정상 작동 검증 후 Required Status Checks를
+활성화하여 모든 필수 검사를 통과한 PR만 병합하도록 합니다.
+
+세부 실행 방법 및 오류 해결 방법은
+[CI Guide](guides/ci-guide.md)를 참고합니다.
+
+## 8. CI 검증
+
+Pull Request를 생성하면 다음 Workflow가 자동으로 실행됩니다.
+
+- Repository Policy
+- Code Quality
+
+검증에 실패하면 PR의 Checks 탭에서 원인을 확인하고
+동일한 작업 브랜치에서 수정 후 다시 Push합니다.
+
+PR의 Self Review 항목을 수정하면
+Repository Policy 검사가 다시 실행됩니다.
+
+세부 검증 항목 및 로컬 실행 방법은
+[CI Guide](ci-guide.md)를 참고합니다.

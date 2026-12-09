@@ -11,11 +11,11 @@ AI 기반 직무 적합성 분석 및 지원자 평가 에이전트 프로젝트
 
 ## 프로젝트 구조
 
-| 영역 | 설명 |
-|---|---|
-| [Lab](lab/README.md) | 기업 조사, 기획, 설계 및 검증 |
-| [Agent](agent/README.md) | 실제 서비스 코드 및 데이터 |
-| [Guides](guides/) | 팀 공통 협업 가이드 |
+| 영역                     | 설명                          |
+| ------------------------ | ----------------------------- |
+| [Lab](lab/README.md)     | 기업 조사, 기획, 설계 및 검증 |
+| [Agent](agent/README.md) | 실제 서비스 코드 및 데이터    |
+| [Guides](guides/)        | 팀 공통 협업 가이드           |
 
 ## 기술 스택
 
@@ -34,6 +34,7 @@ AI 기반 직무 적합성 분석 및 지원자 평가 에이전트 프로젝트
 - [Code Convention](guides/code-convention.md)
 - [Commit Convention](guides/commit-convention.md)
 - [Langfuse Guide](guides/langfuse-guide.md)
+- [CI Guide](guides/ci-guide.md)
 
 ## 프로젝트 상태
 
