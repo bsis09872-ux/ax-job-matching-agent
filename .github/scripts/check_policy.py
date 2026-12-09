@@ -4,9 +4,7 @@ import subprocess
 import sys
 from pathlib import PurePosixPath
 
-BRANCH_PATTERN = re.compile(
-    r"^(lab|agent|chore)/[a-z0-9]+(?:-[a-z0-9]+)*$"
-)
+BRANCH_PATTERN = re.compile(r"^(lab|agent|chore)/[a-z0-9]+(?:-[a-z0-9]+)*$")
 
 ALLOWED_ROOT_FILES = {
     "README.md",
@@ -39,11 +37,7 @@ def get_changed_files(
         check=True,
     )
 
-    return [
-        path
-        for path in result.stdout.decode("utf-8").split("\0")
-        if path
-    ]
+    return [path for path in result.stdout.decode("utf-8").split("\0") if path]
 
 
 def is_private_file(path: str) -> bool:
@@ -73,10 +67,7 @@ def is_allowed_path(scope: str, path: str) -> bool:
         return path.startswith("agent/")
 
     if scope == "chore":
-        return (
-            path.startswith((".github/", "guides/"))
-            or path in ALLOWED_ROOT_FILES
-        )
+        return path.startswith((".github/", "guides/")) or path in ALLOWED_ROOT_FILES
 
     return False
 

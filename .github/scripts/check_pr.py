@@ -27,11 +27,7 @@ def validate_pr(body: str) -> list[str]:
     checklist = section.group(1)
 
     for item in REQUIRED_CHECKS:
-        pattern = (
-            r"^\s*-\s+\[[xX]\]\s+"
-            + re.escape(item)
-            + r"[ \t]*$"
-        )
+        pattern = r"^\s*-\s+\[[xX]\]\s+" + re.escape(item) + r"[ \t]*$"
 
         if not re.search(
             pattern,
@@ -50,9 +46,7 @@ def main() -> int:
         print("ERROR: GITHUB_EVENT_PATH is missing.")
         return 1
 
-    event = json.loads(
-        Path(event_path).read_text(encoding="utf-8")
-    )
+    event = json.loads(Path(event_path).read_text(encoding="utf-8"))
 
     pr = event.get("pull_request")
 
