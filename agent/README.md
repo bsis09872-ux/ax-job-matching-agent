@@ -37,7 +37,9 @@ src/의 세부 구조는 아키텍처 확정 후 구성합니다.
 
 ## 작업 브랜치
 
-agent/*
+권장 접두사: agent/* (필수 아님)
+
+브랜치 이름에 따른 변경 가능 폴더 제한은 없습니다.
 
 예: agent/feat-screening, agent/feat-evaluation
 

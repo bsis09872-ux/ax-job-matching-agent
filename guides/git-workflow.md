@@ -13,7 +13,8 @@ dev 브랜치는 사용하지 않습니다.
 | agent/\* | 서비스 개발                |
 | chore/\* | 협업 가이드, 공통 설정, CI |
 
-브랜치 이름은 소문자 kebab-case를 권장합니다.
+위 작업 브랜치 접두사와 소문자 kebab-case는 권장 사항이며 강제하지 않습니다.
+브랜치 이름에 따른 변경 가능 폴더 제한은 없습니다.
 
 예시:
 
@@ -27,14 +28,7 @@ dev 브랜치는 사용하지 않습니다.
 
 ### branch-naming
 
-허용되지 않은 이름의 브랜치 생성과 업데이트를 차단합니다.
-
-- Include: All branches
-- Exclude: main, lab/_, agent/_, chore/\*
-- Restrict creations: ON
-- Restrict updates: ON
-- Restrict deletions: OFF
-- Bypass: None
+비활성화되어 있습니다. 브랜치 이름을 강제하지 않습니다.
 
 ### protect-main
 
@@ -51,8 +45,8 @@ main 브랜치를 보호합니다.
 - Required status checks: CI 구축 후 적용
 - Bypass: None
 
-Ruleset 설정과 실제 변경 경로 제한은 별개입니다.
-브랜치별 파일 변경 범위 검증은 추후 CI로 구현합니다.
+Repository Policy는 main 대상 PR 및 비공개 파일을 검사합니다.
+브랜치 이름과 브랜치별 변경 가능 폴더는 검사하지 않습니다.
 
 ## 3. 작업 시작
 
@@ -90,11 +84,6 @@ git push -u origin agent/feat-example
 - 리뷰 코멘트가 있다면 해결 후 병합합니다.
 - CI 도입 후에는 필수 검증을 통과해야 합니다.
 
-GitHub는 PR 작성자의 자체 Approve를 지원하지 않습니다.
-본인 검토는 Self Review 체크리스트로 기록합니다.
-
-Self Review 자동 검증은 후속 CI 작업에서 구현합니다.
-
 ## 6. Merge
 
 일반 Merge 방식으로 작업 커밋과 병합 이력을 보존합니다.
@@ -128,8 +117,7 @@ Pull Request 생성 시 다음 Workflow가 자동으로 실행됩니다.
 검증 실패 시 PR의 Checks 탭에서 원인을 확인하고
 동일한 작업 브랜치에서 수정 후 다시 Push합니다.
 
-PR의 Self Review 항목을 수정하면
-Repository Policy 검사가 다시 실행됩니다.
+PR 정보를 수정하면 Repository Policy 검사가 다시 실행됩니다.
 
 Required Status Checks 활성화 후에는
 모든 필수 검사를 통과해야 Merge할 수 있습니다.

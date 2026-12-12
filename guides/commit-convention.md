@@ -97,18 +97,9 @@ refactor(agent): validate screening node output
 ```
 
 같은 영역에서 같은 목적의 이름 정리는 한 커밋으로 묶을 수 있습니다.
-영역이 다르면 커밋과 브랜치를 나눕니다.
-
-check_policy.py가 허용하는 변경 경로:
-
-| 브랜치 | 경로 |
-|---|---|
-| lab/* | lab/ |
-| agent/* | agent/ |
-| chore/* | .github/, guides/, 허용된 루트 파일 |
-
-lab/과 agent/를 한 브랜치에서 동시에 옮기면 경로 검사를 통과하지 못합니다.
-영역 간 이동은 허용 경로를 바꾼 뒤 별도 작업으로 합니다.
+서로 다른 목적의 변경은 커밋을 나눕니다.
+브랜치별 변경 가능 폴더 제한은 없으며, 같은 목적의 변경은 여러 영역을 포함할 수 있습니다.
+영역 간 이동 등 공통 구조 변경은 팀원과 협의합니다.
 
 ### Type과 Scope
 
@@ -123,8 +114,8 @@ Scope는 바뀌는 폴더의 영역에 맞춥니다.
 | agent/ 코드, 데이터 | refactor | agent |
 | agent/tests/ | test | agent |
 | guides/ | docs | repo |
-| 허용된 루트 문서 | docs | repo |
-| 허용된 루트 설정 | chore | repo |
+| 루트 문서 | docs | repo |
+| 루트 설정 | chore | repo |
 | .github/ | ci | ci |
 
 4절의 ci(repo)는 CI 설정을 저장소 공통 작업으로 적을 때의 예시입니다.

@@ -37,7 +37,9 @@ agent/에서 관리합니다.
 
 ## 작업 브랜치
 
-lab/*
+권장 접두사: lab/* (필수 아님)
+
+브랜치 이름에 따른 변경 가능 폴더 제한은 없습니다.
 
 예: lab/research-toss, lab/design-schema
 
