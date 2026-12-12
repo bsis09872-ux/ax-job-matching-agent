@@ -27,3 +27,11 @@ htmlcov/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# OAuth credentials and tokens, including copies outside secrets/
+client_secret*.json
+credentials.json
+token.json
+
+# Local experiment output; never publish downloads or execution artifacts
+/lab/experiments/google-drive-poc/artifacts/
