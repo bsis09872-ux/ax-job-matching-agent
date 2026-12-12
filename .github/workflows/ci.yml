@@ -26,6 +26,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+          # The private submodule is never fetched; public CI has no credentials.
+          submodules: false
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -47,15 +49,7 @@ jobs:
         run: uv run --locked --no-sync ruff format --check . .github/scripts
 
       - name: Run tests
-        shell: bash
-        run: |
-          if find agent/tests -type f \
-            \( -name 'test_*.py' -o -name '*_test.py' \) \
-            -print -quit | grep -q .; then
-            uv run --locked --no-sync pytest agent/tests -q
-          else
-            echo "SKIP: No test files found."
-          fi
+        run: uv run --locked --no-sync pytest -q --cov=job_matching --cov-report=term
 
       - name: Check private files
         shell: bash
@@ -63,6 +57,29 @@ jobs:
           if [[ -n "$(git ls-files private-docs/)" ]]; then
             echo "ERROR: Private documents must not be tracked."
             exit 1
+          fi
+
+          # internal/ may only be the private submodule gitlink.
+          if [[ -n "$(git ls-files -s internal/)" ]]; then
+            echo "ERROR: Files under internal/ must not be tracked."
+            exit 1
+          fi
+
+          internal="$(git ls-files -s -- internal)"
+          if [[ -n "$internal" && "$internal" != 160000\ * ]]; then
+            echo "ERROR: internal must be a submodule gitlink."
+            exit 1
+          fi
+
+          if [[ -f .gitmodules ]]; then
+            expected="https://github.com/growthandy/ax-job-matching-agent-docs.git"
+            paths="$(git config -f .gitmodules --get-regexp '^submodule\..*\.path$' \
+              | awk '{print $2}')"
+            url="$(git config -f .gitmodules --get submodule.internal.url || true)"
+            if [[ "$paths" != "internal" || "$url" != "$expected" ]]; then
+              echo "ERROR: .gitmodules may only declare the private internal submodule."
+              exit 1
+            fi
           fi
 
           echo "Private document check passed."
