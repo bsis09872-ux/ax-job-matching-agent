@@ -30,6 +30,14 @@ def test_policy_provider_requires_a_directory(monkeypatch):
     assert provider.load("sample-policy").data["version"] == "fixture-0"
 
 
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_blank_policy_dir_is_unset_not_current_directory(monkeypatch, blank):
+    monkeypatch.setenv("JOB_MATCHING_POLICY_DIR", blank)
+    assert Settings().policy_dir is None
+    with pytest.raises(PrivateResourceUnavailable):
+        wiring.build_policy_provider(Settings())
+
+
 def test_deep_agent_disabled_by_default_and_enabled_needs_adapter(monkeypatch):
     monkeypatch.delenv("JOB_MATCHING_DEEP_AGENT_ENABLED", raising=False)
     explorer = wiring.build_evidence_explorer(Settings())

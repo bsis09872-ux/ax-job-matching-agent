@@ -1,7 +1,9 @@
 """Process settings for wiring. Values come from the environment only."""
 
 from pathlib import Path
+from typing import Any
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -23,3 +25,11 @@ class Settings(BaseSettings):
 
     # Langfuse prompt label used for managed prompts.
     prompt_label: str = "production"
+
+    @field_validator("policy_dir", mode="before")
+    @classmethod
+    def _blank_policy_dir_is_unset(cls, value: Any) -> Any:
+        # An empty value (e.g. copied from .env.example) must not become Path(".").
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
