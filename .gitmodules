@@ -1,0 +1,4 @@
+[submodule "internal"]
+	path = internal
+	url = https://github.com/growthandy/ax-job-matching-agent-docs.git
+	branch = main
