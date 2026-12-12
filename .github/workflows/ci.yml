@@ -59,15 +59,10 @@ jobs:
             exit 1
           fi
 
-          # internal/ may only be the private submodule gitlink.
-          if [[ -n "$(git ls-files -s internal/)" ]]; then
-            echo "ERROR: Files under internal/ must not be tracked."
-            exit 1
-          fi
-
-          internal="$(git ls-files -s -- internal)"
-          if [[ -n "$internal" && "$internal" != 160000\ * ]]; then
-            echo "ERROR: internal must be a submodule gitlink."
+          # internal may only be the private submodule gitlink, never files.
+          extra="$(git ls-files -s -- internal | grep -v -P '^160000 [0-9a-f]{40} 0\tinternal$' || true)"
+          if [[ -n "$extra" ]]; then
+            echo "ERROR: internal must be the private submodule gitlink only."
             exit 1
           fi
 
