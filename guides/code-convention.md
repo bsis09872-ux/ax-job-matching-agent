@@ -82,7 +82,7 @@ Python 기반 프로젝트의 초기 코드 작성 가이드입니다.
 [Commit Convention](commit-convention.md) 6절을 따릅니다.
 
 파일명 패턴은 아직 CI에서 검사하지 않습니다.
-check_policy.py는 브랜치 이름과 변경 경로만 검사합니다.
+check_policy.py는 PR 대상이 main인지와 변경 파일의 비공개 파일 여부를 검사합니다.
 파일명 자동 검사는 후속 작업으로 추가할 수 있습니다.
 
 ### 공통
@@ -171,13 +171,8 @@ lab/docs, lab/research, agent/src, agent/data, agent/tests,
 공개하지 않는 자료 폴더 이름은 private-docs입니다.
 이 폴더는 Git에 올리지 않습니다.
 
-새 최상위 폴더는 check_policy.py의 허용 경로와 맞을 때만 만듭니다.
-
-| 브랜치 | 변경 가능 경로 |
-|---|---|
-| lab/* | lab/ |
-| agent/* | agent/ |
-| chore/* | .github/, guides/, 아래 루트 파일 |
+브랜치 이름에 따른 변경 가능 폴더 제한은 없습니다.
+새 최상위 폴더 등 공통 구조 변경은 팀원과 협의합니다.
 
 ### 도구가 정한 이름
 
@@ -188,7 +183,7 @@ kebab-case나 snake_case로 바꾸지 않습니다.
 |---|---|
 | README.md | GitHub가 디렉터리 설명으로 표시. 루트, lab, agent |
 | CONTRIBUTING.md | GitHub 커뮤니티 문서 |
-| LICENSE | 허용 루트 파일. 현재 저장소에는 없음 |
+| LICENSE | 라이선스 파일. 현재 저장소에는 없음 |
 | .github/pull_request_template.md | GitHub PR 템플릿 고정 이름 |
 | pyproject.toml | PEP 621 프로젝트 메타데이터 |
 | uv.lock | uv lock 파일 |
@@ -203,14 +198,8 @@ kebab-case나 snake_case로 바꾸지 않습니다.
 .gitignore는 .env.*를 무시하고 .env.example만 다시 포함합니다.
 check_policy.py도 .env.example 외의 환경변수 파일을 거부합니다.
 
-chore 브랜치에서 변경할 수 있는 루트 파일은 check_policy.py의
-ALLOWED_ROOT_FILES와 같습니다.
-
-README.md, CONTRIBUTING.md, LICENSE, .gitignore, .gitattributes,
-.env.example, .python-version, pyproject.toml, uv.lock, ruff.toml.
-
-CHANGELOG.md는 다른 저장소에서 자주 쓰는 이름입니다.
-이 목록에는 없으므로, 추가하려면 허용 목록 변경이 먼저입니다.
+루트 파일에도 브랜치별 허용 목록을 적용하지 않습니다.
+CHANGELOG.md 등 공통 파일은 필요에 따라 팀원과 협의하여 추가합니다.
 
 JavaScript와 TypeScript 파일은 이 저장소에 두지 않습니다.
 Airbnb React/JSX 스타일의 컴포넌트 파일명 PascalCase

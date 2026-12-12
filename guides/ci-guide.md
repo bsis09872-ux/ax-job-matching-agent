@@ -12,33 +12,19 @@ CI는 코드의 정상 작동과 일관성을 검증하기 위한 것이며,
 
 | Workflow          | 역할                                 |
 | ----------------- | ------------------------------------ |
-| Repository Policy | 브랜치, 변경 경로, PR 검증           |
+| Repository Policy | PR 대상 및 비공개 파일 검증           |
 | Code Quality      | 코드 품질, 테스트, 의존성, 보안 검증 |
 
 ## 3. Repository Policy
 
-### 브랜치 및 변경 경로
+### PR 대상 및 비공개 파일
 
-| 브랜치   | 변경 허용 범위                           |
-| -------- | ---------------------------------------- |
-| lab/\*   | lab/                                     |
-| agent/\* | agent/                                   |
-| chore/\* | .github/, guides/, 지정된 루트 공통 파일 |
-
-- 브랜치 이름은 소문자 kebab-case를 사용합니다.
 - 모든 작업 브랜치는 최신 main에서 분기합니다.
 - Pull Request의 대상 브랜치는 main입니다.
-- 파일 이동 및 삭제도 변경 경로 검증에 포함됩니다.
-
-### Self Review
-
-PR 작성자는 변경 내용을 검토한 후
-PR Template의 Self Review 항목을 체크합니다.
-
-모든 필수 항목을 체크해야 Repository Policy 검사를 통과합니다.
-
-추가 커밋을 Push한 경우 변경 내용을 다시 검토합니다.
-체크리스트는 실제 리뷰 품질을 보장하지 않습니다.
+- 브랜치 이름과 브랜치별 변경 가능 폴더는 제한하지 않습니다.
+- 변경 파일에 private-docs/ 또는 secrets/ 경로, .env, .env.*
+  (.env.example 제외), .pem 또는 .key 파일이 있으면 실패합니다.
+- 파일 이동 및 삭제도 비공개 파일 검사에 포함됩니다.
 
 ## 4. Code Quality
 
@@ -120,9 +106,6 @@ uv run --locked pytest agent/tests -q
 
 | 오류                  | 해결 방법                          |
 | --------------------- | ---------------------------------- |
-| Invalid branch name   | 브랜치 이름 확인                   |
-| Disallowed path       | 작업 범위에 맞게 변경 파일 분리    |
-| Unchecked or missing  | PR Self Review 항목 확인           |
 | Ruff lint failure     | Lint 오류 수정                     |
 | Ruff format failure   | Ruff Format 적용                   |
 | Dependency failure    | pyproject.toml 및 uv.lock 확인     |

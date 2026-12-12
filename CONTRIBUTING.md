@@ -34,16 +34,19 @@ ax-job-matching-agent/
 
 ## 3. 작업 영역
 
-| 영역                 | 관리 대상                  | 브랜치   |
-| -------------------- | -------------------------- | -------- |
-| lab/docs             | 기획, 회의록, 설계, 스키마 | lab/\*   |
-| lab/research         | 기업 및 직무 조사자료      | lab/\*   |
-| agent/src            | 서비스 코드                | agent/\* |
-| agent/data           | 실행용 및 평가용 데이터    | agent/\* |
-| agent/tests          | 서비스 테스트              | agent/\* |
-| guides               | 협업 규칙                  | chore/\* |
-| .github 및 루트 설정 | 공통 환경 및 CI            | chore/\* |
-| private-docs         | 공개 불가 자료             | Git 제외 |
+| 영역 | 관리 대상 |
+| --- | --- |
+| lab/docs | 기획, 회의록, 설계, 스키마 |
+| lab/research | 기업 및 직무 조사자료 |
+| agent/src | 서비스 코드 |
+| agent/data | 실행용 및 평가용 데이터 |
+| agent/tests | 서비스 테스트 |
+| guides | 협업 규칙 |
+| .github 및 루트 설정 | 공통 환경 및 CI |
+| private-docs | 공개 불가 자료, Git 제외 |
+
+브랜치 이름에 따른 변경 가능 폴더 제한은 없습니다.
+폴더는 자료의 역할에 맞게 사용합니다.
 
 실험 폴더 및 추가 하위 폴더는 실제 필요성이 발생하면 생성합니다.
 
@@ -90,14 +93,15 @@ GitHub Rulesets와 GitHub Actions를 활용하여
 
 ### GitHub Rulesets
 
-- 허용된 이름의 브랜치만 생성 및 업데이트 가능
+- branch-naming은 비활성화되어 있으며 브랜치 이름을 강제하지 않음
+- protect-main은 유지
 - main 직접 Push, Force Push 및 삭제 금지
 - Pull Request를 통한 main 반영 필수
 
 ### GitHub Actions
 
-- 브랜치 이름 및 변경 경로 검증
-- PR 대상 및 Self Review 검증
+- 변경 파일의 비공개 파일 여부 검증
+- PR 대상이 main인지 검증
 - Ruff Lint 및 Format 검사
 - uv 의존성 및 Lock 파일 검증
 - Pytest 단위 테스트
@@ -121,8 +125,7 @@ Pull Request를 생성하면 다음 Workflow가 자동으로 실행됩니다.
 검증에 실패하면 PR의 Checks 탭에서 원인을 확인하고
 동일한 작업 브랜치에서 수정 후 다시 Push합니다.
 
-PR의 Self Review 항목을 수정하면
-Repository Policy 검사가 다시 실행됩니다.
+PR 정보를 수정하면 Repository Policy 검사가 다시 실행됩니다.
 
 세부 검증 항목 및 로컬 실행 방법은
 [CI Guide](ci-guide.md)를 참고합니다.
