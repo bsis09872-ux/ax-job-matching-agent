@@ -24,6 +24,36 @@ def get_changed_files(
     return [path for path in result.stdout.decode("utf-8").split("\0") if path]
 
 
+SUBMODULE_PATH = "internal"
+GITLINK_MODE = "160000"
+
+
+def tree_mode(commit: str, path: str) -> str | None:
+    result = subprocess.run(
+        ["git", "ls-tree", "-z", commit, "--", path],
+        capture_output=True,
+        check=True,
+    )
+    entry = result.stdout.decode("utf-8").rstrip("\0")
+
+    return entry.split(" ", 1)[0] if entry else None
+
+
+def is_submodule_violation(path: str, head_sha: str) -> bool:
+    """The private submodule may only appear as a gitlink, never as files."""
+    parts = PurePosixPath(path).parts
+
+    if parts[0] != SUBMODULE_PATH:
+        return False
+
+    if len(parts) > 1:
+        return True
+
+    mode = tree_mode(head_sha, path)
+
+    return mode is not None and mode != GITLINK_MODE
+
+
 def is_private_file(path: str) -> bool:
     parts = PurePosixPath(path).parts
     filename = parts[-1]
@@ -64,6 +94,8 @@ def main() -> int:
     for path in changed_files:
         if is_private_file(path):
             errors.append(f"Private file detected: {path!r}")
+        elif is_submodule_violation(path, head_sha):
+            errors.append(f"Private submodule content detected: {path!r}")
 
     if errors:
         for error in errors:

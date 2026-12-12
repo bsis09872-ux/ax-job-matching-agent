@@ -64,7 +64,8 @@ Python 기반 프로젝트의 초기 코드 작성 가이드입니다.
 - Pytest
 
 테스트 파일 이름은 8절을 따릅니다.
-위치는 agent/tests/이고, 기본 형식은 test_*.py입니다.
+위치는 backend/tests/이고, 기본 형식은 test_*.py입니다.
+단위 테스트는 backend/tests/unit/ 아래에 소스와 같은 계층 경로로 둡니다.
 
 자동화 도입 전에도 변경 코드의 정상 작동을 직접 확인합니다.
 
@@ -105,12 +106,12 @@ check_policy.py는 PR 대상이 main인지와 변경 파일의 비공개 파일 
 | Python 모듈 | snake_case, .py | screening_node.py | ScreeningNode.py |
 | Python 패키지 폴더 | 소문자, 하이픈 금지 | job_matching | job-matching |
 | 배포 이름 | pyproject.toml name, 하이픈 허용 | ax-job-matching-agent | Ax_Job_Matching |
-| 테스트 | agent/tests/test_*.py | test_screening_node.py | test-screening.py |
+| 테스트 | backend/tests/**/test_*.py | test_screening_node.py | test-screening.py |
 | 문서 | kebab-case, .md | evaluation-criteria.md | 평가 기준.md |
 | 날짜 문서 | YYYY-MM-DD-topic.md | 2026-12-09-meeting.md | 09-12-2026-meeting.md |
 | guides | kebab-case와 역할 접미사 | ci-guide.md | ci_guide.md |
 | 조사 자료 | lab/ 아래 kebab-case | toss-ai-engineer-jd.md | Toss JD.md |
-| 실행 데이터 | agent/data/ 아래 kebab-case | candidate-profile.json | data.JSON |
+| 테스트 fixture | backend/tests/fixtures/ 아래 kebab-case | sample-policy.yaml | Sample Policy.YAML |
 | 프롬프트 | Langfuse kebab-case | screening-evaluation | screening_evaluation |
 | Workflow | kebab-case, .yml | repository-policy.yml | repository_policy.yaml |
 | 스크립트 | snake_case, .py | check_policy.py | check-policy.py |
@@ -122,11 +123,11 @@ check_policy.py는 PR 대상이 main인지와 변경 파일의 비공개 파일 
   단어 구분에는 snake_case를 사용할 수 있습니다.
 - 배포 이름 ax-job-matching-agent와 import 패키지 이름은 따로 둡니다.
   패키지 폴더는 Python 식별자여야 합니다. 예: ax_job_matching.
-- agent/src/, agent/tests/, agent/data/는 역할 폴더입니다.
-  패키지 이름이 아닙니다.
+- backend/src/, backend/tests/는 역할 폴더입니다.
+  패키지 이름이 아닙니다. import 패키지는 job_matching입니다.
 - 테스트도 Python 모듈입니다. 기본 이름은 test_<대상>.py입니다.
-  Code Quality workflow는 agent/tests/에서
-  test_*.py와 *_test.py를 모두 실행합니다.
+  Code Quality workflow는 pyproject.toml의 testpaths(backend/tests)에서
+  test_*.py를 실행합니다.
   새 테스트는 test_*.py로 작성합니다.
 - guides 접미사는 역할을 나눕니다.
   convention은 작성 규칙, guide는 사용 방법, workflow는 절차입니다.
@@ -158,18 +159,18 @@ check_policy.py는 PR 대상이 main인지와 변경 파일의 비공개 파일 
 |---|---|---|---|
 | 영역 폴더 | 소문자 한 단어 | lab, agent, guides | Lab, my guides |
 | 문서·데이터 폴더 | 소문자. 여러 단어면 kebab-case | lab/research | lab/Research Notes |
-| Python 패키지 폴더 | snake_case | agent/src/job_matching | agent/src/job-matching |
+| Python 패키지 폴더 | snake_case | backend/src/job_matching | backend/src/job-matching |
 | GitHub 메타 폴더 | 도구 고정 이름 | .github/workflows | .github/Workflows |
 
 현재 폴더 이름은 이 규칙을 따릅니다.
 
-lab/docs, lab/research, agent/src, agent/data, agent/tests,
-.github/workflows, .github/scripts, guides.
+lab/docs, lab/research, backend/src, backend/tests,
+.github/workflows, .github/scripts, guides, internal.
 
 빈 디렉터리를 유지할 때는 .gitkeep을 사용합니다.
 
-공개하지 않는 자료 폴더 이름은 private-docs입니다.
-이 폴더는 Git에 올리지 않습니다.
+공개하지 않는 자료는 Private Docs 저장소에 두고 internal/ submodule로만 연결합니다.
+예전 로컬 폴더 이름인 private-docs는 방어용으로 계속 Git 추적에서 제외합니다.
 
 브랜치 이름에 따른 변경 가능 폴더 제한은 없습니다.
 새 최상위 폴더 등 공통 구조 변경은 팀원과 협의합니다.
@@ -183,6 +184,9 @@ kebab-case나 snake_case로 바꾸지 않습니다.
 |---|---|
 | README.md | GitHub가 디렉터리 설명으로 표시. 루트, lab, agent |
 | CONTRIBUTING.md | GitHub 커뮤니티 문서 |
+| AGENTS.md | 코딩 에이전트 공통 작업 규칙 (Codex 등이 읽는 이름) |
+| CLAUDE.md | Claude Code가 읽는 이름. AGENTS.md를 참조만 함 |
+| .gitmodules | Git submodule 설정 |
 | LICENSE | 라이선스 파일. 현재 저장소에는 없음 |
 | .github/pull_request_template.md | GitHub PR 템플릿 고정 이름 |
 | pyproject.toml | PEP 621 프로젝트 메타데이터 |
@@ -210,6 +214,10 @@ Python 모듈 규칙에 포함하지 않습니다.
 
 2026-12-10에 git ls-files로 확인한 추적 파일 26개를
 이 절의 규칙과 대조했습니다.
+
+> 아래 목록은 2026-12-10 시점의 점검 기록입니다. 2026-12-12 구조 개편으로
+> agent/ 폴더는 backend/로 바뀌었고 .gitkeep 파일은 제거되었습니다.
+> 현재 구조는 [Architecture Guide](architecture-guide.md)를 참고합니다.
 
 규칙을 위반하는 파일명은 없습니다.
 

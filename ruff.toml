@@ -2,8 +2,12 @@ line-length = 88
 indent-width = 4
 target-version = "py313"
 
+# First-party package root for import sorting.
+src = ["backend/src"]
+
 extend-exclude = [
     "private-docs",
+    "internal",
     ".venv",
     "venv",
     "build",

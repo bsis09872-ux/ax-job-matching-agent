@@ -1,0 +1,6 @@
+# Public test fixture. Values are deliberately fake and are NOT the project's
+# evaluation policy, which lives only in the private submodule.
+version: fixture-0
+example_weights:
+  X1: 50
+  X2: 50

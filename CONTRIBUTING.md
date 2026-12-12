@@ -16,21 +16,24 @@ ax-job-matching-agent/
 ├── .github/
 │   ├── workflows/
 │   └── pull_request_template.md
+├── backend/
+│   ├── src/job_matching/   # Python 패키지 (domain, application, infrastructure, presentation, shared)
+│   ├── tests/
+│   └── README.md
+├── internal/              # Private Docs submodule (gitlink만 추적)
 ├── lab/
 │   ├── docs/
 │   ├── research/
 │   └── README.md
-├── agent/
-│   ├── src/
-│   ├── data/
-│   ├── tests/
-│   └── README.md
 ├── guides/
-├── private-docs/     # Local only, Gitignored
-├── .gitignore
+├── .gitmodules
+├── AGENTS.md              # 공통 작업 규칙 (사람·코딩 에이전트)
+├── CLAUDE.md              # AGENTS.md 참조
 ├── CONTRIBUTING.md
 └── README.md
 ```
+
+패키지 내부 구조와 계층 책임은 [Architecture Guide](guides/architecture-guide.md)를 참고합니다.
 
 ## 3. 작업 영역
 
@@ -38,12 +41,11 @@ ax-job-matching-agent/
 | --- | --- |
 | lab/docs | 기획, 회의록, 설계, 스키마 |
 | lab/research | 기업 및 직무 조사자료 |
-| agent/src | 서비스 코드 |
-| agent/data | 실행용 및 평가용 데이터 |
-| agent/tests | 서비스 테스트 |
+| backend/src | 서비스 코드 |
+| backend/tests | 서비스 테스트와 공개 테스트 fixture |
 | guides | 협업 규칙 |
 | .github 및 루트 설정 | 공통 환경 및 CI |
-| private-docs | 공개 불가 자료, Git 제외 |
+| internal | Private Docs submodule. 내용은 공개 저장소에 커밋하지 않음 |
 
 브랜치 이름에 따른 변경 가능 폴더 제한은 없습니다.
 폴더는 자료의 역할에 맞게 사용합니다.
@@ -71,15 +73,19 @@ ax-job-matching-agent/
 - 외부 공개 권한이 없는 자료
 - 민감한 LLM 호출 로그
 
-공개 불가 자료는 private-docs/에서 로컬 관리합니다.
+공개 불가 자료는 Private Docs 저장소에서 관리하고,
+이 저장소에는 internal/ submodule로만 연결합니다.
+internal/이 유일한 공식 연결 경로이며, 예전의 로컬 private-docs/ 폴더는 사용하지 않습니다.
 
-Clone 후 필요하면 private-docs/를 직접 생성합니다.
-해당 폴더는 팀원 간 자동 공유되지 않습니다.
+초기화, 갱신, 권한 및 공개 범위는 [Submodule Guide](guides/submodule-guide.md)를 따릅니다.
 
 .gitignore는 접근 제어 기능이 아니므로 강제 추가하지 않습니다.
 
 ## 6. 세부 가이드
 
+- [AGENTS.md](AGENTS.md) — 공통 작업 규칙
+- [Architecture Guide](guides/architecture-guide.md)
+- [Submodule Guide](guides/submodule-guide.md)
 - [Git Workflow](guides/git-workflow.md)
 - [Code Convention](guides/code-convention.md)
 - [Commit Convention](guides/commit-convention.md)
@@ -107,7 +113,7 @@ GitHub Rulesets와 GitHub Actions를 활용하여
 - Pytest 단위 테스트
 - Actionlint Workflow 문법 검사
 - Gitleaks 비밀정보 검출
-- private-docs 추적 여부 검사
+- 비공개 폴더(private-docs/) 추적 및 internal/ submodule 경계 검사
 
 CI 구축 및 정상 작동 검증 후 Required Status Checks를
 활성화하여 모든 필수 검사를 통과한 PR만 병합하도록 합니다.
@@ -128,4 +134,4 @@ Pull Request를 생성하면 다음 Workflow가 자동으로 실행됩니다.
 PR 정보를 수정하면 Repository Policy 검사가 다시 실행됩니다.
 
 세부 검증 항목 및 로컬 실행 방법은
-[CI Guide](ci-guide.md)를 참고합니다.
+[CI Guide](guides/ci-guide.md)를 참고합니다.

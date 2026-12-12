@@ -355,6 +355,41 @@ flowchart TB
 7. **보상 정보는 참고만** — 희망 연봉이 직무 근거로 낸 순위를 흔들지 않게 한다.
 8. **근거 등급은 절대 척도** — 지원자가 한 명뿐이어도 같은 점수가 나와야 배치끼리 비교할 수 있다.
 
+## 8. 저장소 구조와 개발
+
+> [!NOTE]
+> 지금 저장소에 있는 것은 계층 구조, 외부 연동 경계(포트), Google Drive 어댑터, 정책 로더, Langfuse 프롬프트 어댑터, Deep Agent 호출 계약과 테스트다. 평가 그래프 · 평가 노드 · API · 화면은 아직 구현되지 않았다.
+
+```text
+backend/src/job_matching/
+  domain/           순수 모델과 판단 로직 (예정)
+  application/      포트 · Deep Agent 계약 · LangGraph 그래프 (예정) · 유스케이스 (예정)
+  infrastructure/   Drive · 정책 로더 · Langfuse · Deep Agents 등 외부 어댑터
+  presentation/     FastAPI + Jinja2 (예정)
+  shared/           설정 · 공통 예외
+  wiring.py         구현체 조립
+backend/tests/      오프라인 테스트 · 가짜 정책 fixture · 계층 규칙 검사
+internal/           비공개 문서 저장소 (Git submodule, 권한이 있는 팀원만)
+```
+
+- **계층**: 판단 로직은 프레임워크와 외부 서비스에 의존하지 않는 domain 에 두고, LangGraph 오케스트레이션은 application, 외부 연동은 infrastructure 에 둔다. 의존 방향은 테스트로 검사한다.
+- **공개 / 비공개**: 평가 정책의 구체적인 값은 비공개 저장소의 정책 파일에서 읽고, 운영 프롬프트는 Langfuse Prompt Management 에서 읽는다. 공개 저장소에는 모양 (스키마) 과 계산 규칙만 둔다.
+- **Deep Agent**: 합의 과정에서 추가 근거가 필요할 때만 호출하는 선택 구성이다. 점수 · 순위 · 선별 권한이 없고, 꺼져 있어도 기본 흐름이 돈다.
+
+### 개발 환경
+
+```bash
+git clone https://github.com/bsis09872-ux/ax-job-matching-agent.git
+cd ax-job-matching-agent
+uv sync --locked                          # Python 3.13, 의존성 + 패키지 설치
+uv run --locked pytest                    # 오프라인 테스트
+uv run --locked ruff check . .github/scripts
+```
+
+비공개 저장소 권한이 있는 팀원은 `git submodule update --init internal` 로 비공개 자료를 연결한다. 권한이 없어도 공개 테스트와 개발은 모두 할 수 있다. 환경 변수는 `.env.example` 을 참고한다.
+
+자세한 내용: [AGENTS.md](AGENTS.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [Architecture Guide](guides/architecture-guide.md) · [Submodule Guide](guides/submodule-guide.md)
+
 ## 참고
 
 - Debate or Vote — https://arxiv.org/abs/2508.17536

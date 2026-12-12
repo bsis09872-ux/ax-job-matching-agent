@@ -1,3 +1,5 @@
+# Legacy local folder for private material. Private docs now live only in the
+# internal/ submodule; this rule stays as a defensive guard.
 /private-docs/
 .env
 .env.*

@@ -1,0 +1,66 @@
+# Backend
+
+서비스 코드(`src/job_matching`)와 테스트(`tests/`)를 관리한다.
+import 이름은 `job_matching`, 배포 이름은 `ax-job-matching-agent`다.
+
+## 폴더 구성
+
+| 폴더 | 관리 대상 | 상태 |
+|---|---|---|
+| src/job_matching/domain/ | 공유 상태 스키마와 순수 판단 로직 | 예정 |
+| src/job_matching/application/ | 포트, Deep Agent 계약, LangGraph 그래프, 유스케이스 | 포트·계약 구현, 그래프·유스케이스 예정 |
+| src/job_matching/infrastructure/ | 외부 서비스 어댑터 | Drive·정책 로더·Langfuse 프롬프트·Null Deep Agent 구현, 나머지 예정 |
+| src/job_matching/presentation/ | FastAPI REST, Jinja2 화면 | 예정 |
+| src/job_matching/shared/ | 설정, 공통 예외 | 구현 |
+| src/job_matching/wiring.py | 구현체 조립 | 구현 |
+| tests/ | 오프라인 단위 테스트, 가짜 정책 fixture, 계층 규칙 테스트 | 구현 |
+
+계층 책임과 인터페이스: [Architecture Guide](../guides/architecture-guide.md)
+
+## 개발 원칙
+
+공통 규칙은 [AGENTS.md](../AGENTS.md)를 따른다. 이 폴더에서 특히 지킬 것:
+
+- 계층 의존 방향을 지킨다. `tests/test_architecture.py`가 검사한다.
+- 노드 간 데이터 계약은 Pydantic 모델로 정의하고, LLM 출력은 검증 후 다음 단계로 넘긴다.
+- 프롬프트 원문과 버전은 Langfuse에서 관리한다. 코드에 프롬프트 문구를 두지 않는다.
+- 정책 값은 코드 상수로 두지 않고 `PolicyProvider`로 읽는다.
+- 실제 지원자 개인정보와 인증 정보를 커밋하지 않는다.
+
+## 개발 환경
+
+- Python 3.13 (`.python-version`)
+- 의존성·패키지 관리: uv (`pyproject.toml`, `uv.lock`, 빌드 백엔드 `uv_build`)
+- 오케스트레이션: LangGraph (Deep Agents는 선택)
+- 화면·API: FastAPI + Jinja2 (예정)
+
+```bash
+uv sync --locked          # 의존성 + job_matching editable 설치
+```
+
+환경 변수는 루트 `.env.example`을 참고한다. 서비스는 `.env`를 자동으로 읽지 않는다.
+
+| 변수 | 용도 |
+|---|---|
+| `JOB_MATCHING_POLICY_DIR` | Private 정책 파일 폴더 (`internal/` 안). 없으면 정책이 필요한 실행은 오류 |
+| `JOB_MATCHING_DEEP_AGENT_ENABLED` | Deep Agent 근거 탐색 사용 여부 (기본 false) |
+| `JOB_MATCHING_PROMPT_LABEL` | Langfuse 프롬프트 label (기본 production) |
+
+## 테스트
+
+```bash
+uv run --locked pytest                        # backend/tests 전체 (pyproject testpaths)
+uv run --locked pytest --cov=job_matching     # 커버리지
+```
+
+- 테스트는 오프라인이다. `tests/conftest.py`가 네트워크 연결과 인증 환경변수를 막는다.
+- Private submodule 없이 모두 통과해야 한다. 정책이 필요한 테스트는 `tests/fixtures/policy/`의 가짜 값을 쓴다.
+- 실제 Google API·OAuth·LLM·Langfuse를 부르는 테스트는 일반 테스트와 분리하고, 실행 전에 승인을 받는다.
+
+## 실행
+
+API와 화면은 아직 구현되지 않았다. FastAPI 진입점을 추가하는 PR에서 실행 방법을 적는다.
+
+## 작업 브랜치
+
+권장 접두사: `agent/*` 또는 기능에 맞는 이름 (필수 아님). 커밋 Scope는 `backend`.

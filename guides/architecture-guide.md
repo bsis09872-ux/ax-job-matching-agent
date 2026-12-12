@@ -1,0 +1,160 @@
+# Architecture Guide
+
+두 사람이 같은 구조와 인터페이스를 기준으로 병렬 개발하기 위한 안내다.
+공통 규칙은 [AGENTS.md](../AGENTS.md)가 기준이고, 이 문서는 구조와 계약을 설명한다.
+
+> 표기: **구현** = 저장소에 코드와 테스트가 있음 · **예정** = 설계만 있고 코드 없음.
+> 예정 항목을 구현된 것으로 다루지 않는다.
+
+## 1. 전체 폴더 트리
+
+```text
+ax-job-matching-agent/
+├── .github/
+│   ├── scripts/                 check_policy.py, check_pr.py
+│   ├── workflows/               ci.yml (Code Quality), repository-policy.yml (Repository Policy)
+│   └── pull_request_template.md
+├── backend/
+│   ├── README.md
+│   ├── src/job_matching/
+│   │   ├── domain/                              예정
+│   │   ├── application/
+│   │   │   ├── ports.py                         구현
+│   │   │   ├── deep_agent.py                    구현
+│   │   │   ├── graph/                           예정
+│   │   │   └── use_cases/                       예정
+│   │   ├── infrastructure/
+│   │   │   ├── drive/                           구현 (google_drive.py, google_drive_mcp.py)
+│   │   │   ├── private/policy_loader.py         구현
+│   │   │   ├── langfuse/prompts.py              구현 (tracing 예정)
+│   │   │   ├── deep_agents/null_explorer.py     구현 (SDK 어댑터 예정)
+│   │   │   └── notion/ salary_mcp/ parsers/ llm/ persistence/   예정
+│   │   ├── presentation/                        예정 (api/, web/, templates/, static/)
+│   │   ├── shared/                              구현 (config.py, errors.py)
+│   │   └── wiring.py                            구현
+│   └── tests/
+│       ├── conftest.py                          오프라인 가드
+│       ├── fixtures/policy/                     가짜 정책 값
+│       ├── unit/…                               계층별 단위 테스트
+│       └── test_architecture.py                 계층 import 규칙
+├── internal/                    Private Docs submodule (gitlink)
+├── lab/  guides/
+├── AGENTS.md  CLAUDE.md  CONTRIBUTING.md  README.md
+└── pyproject.toml  uv.lock  ruff.toml  .python-version  .env.example  .gitignore  .gitmodules
+```
+
+예정 폴더는 실제 코드가 들어갈 때 만든다. 빈 폴더나 형식적인 placeholder를 미리 만들지 않는다.
+`compose.yml`과 Dockerfile도 PostgreSQL이나 실행 컨테이너가 필요해지는 PR에서 추가한다.
+
+## 2. 계층별 책임
+
+| 계층 | 책임 | 의존 가능 |
+|---|---|---|
+| domain | 공유 상태 스키마, 근거·평가·합의 결과 모델, 점수·불확실성 계산, 순위, 선별 — 순수 모델과 함수 | 표준 라이브러리, pydantic |
+| application | 포트(Protocol), Deep Agent 계약, LangGraph 그래프·노드·라우팅·서브그래프, 유스케이스 | domain, langgraph, langchain-core |
+| infrastructure | Drive API·MCP, Notion MCP, 보상 참고 MCP, 문서 파서, LLM 클라이언트, Deep Agents SDK, PostgreSQL checkpointer, Langfuse, 정책 로더 | domain, application.ports, 외부 SDK |
+| presentation | FastAPI REST, Jinja2 화면, 요청·응답 스키마. REST와 화면은 같은 유스케이스를 쓴다 | application, domain |
+| shared | 설정, 공통 예외 | 표준 라이브러리, pydantic-settings |
+| wiring | 설정에 따라 구현체를 골라 포트에 주입 | 전부 |
+
+의존 방향과 금지 import는 `backend/tests/test_architecture.py`가 검사한다.
+
+## 3. 실행 흐름과 LangGraph · Deep Agents 경계
+
+```text
+배치 그래프
+  접수 → 지원자마다 Send → 지원자 서브그래프 결과 수집 → 순위 → 선별 → 예상 질문 → 카드 발행 → 사람 검토
+
+지원자 서브그래프
+  수집 → 파싱 → 개인정보 마스킹 → 근거 추출 → 근거 장부 검증
+  → 합의 서브그래프
+       독립 평가(병렬) → 출력 검증 → 이견 판별 → 유형별 경로
+         · 이견 없음 → 집계
+         · 사실/해석 충돌 → 재검증·쟁점 정리 → (필요 시) Deep Agent → 반환 근거 검증 → 소유자 재평가
+         · 정보 부족 → Unknown 유지
+         · 정책 충돌·시스템 오류 → 사람 확인·재처리
+  → (Unknown ∧ 포트폴리오 제출 ∧ 보충 전) 포트폴리오 보충 → 해당 기준만 합의 재진입
+  → 점수·불확실성 → 평가 결과
+```
+
+- LangGraph가 메인 오케스트레이터다. Deep Agent는 합의 서브그래프 안에서만, 근거 탐색이 필요하다고 판단된 경우에만 호출한다.
+- 포트폴리오 보충과 Deep Agent 호출은 별개다. 보충은 Unknown이 트리거이고 합의 밖의 외부 루프다.
+- 구체적인 호출 조건, 횟수, 예산 값은 정책으로 정한다. 아직 확정되지 않았다(§7).
+
+### Deep Agent 계약 — `application/deep_agent.py` (구현)
+
+| 타입 | 내용 |
+|---|---|
+| `ExplorationBudget` | max_steps, timeout_seconds, max_tokens, allowed_tools. 값은 정책 데이터에서 온다 (기본값 없음) |
+| `EvidenceRequest` | application_id, criterion_id, issue, allowed_documents(해당 지원자의 마스킹 문서만), known_fact_ids, budget |
+| `EvidenceFindings` | status(found / not_found / budget_exhausted / failed / disabled), evidence, note, usage |
+| `CandidateEvidence` | document_ref, quote(원문), claim |
+| `usable_evidence()` | FOUND이고 예산 안이며 허용 문서에서 나온 근거만 돌려준다 |
+
+- 모든 계약은 알 수 없는 필드를 거부한다. 등급, 점수, 순위, 선별, 발행 필드는 없다.
+- 반환 근거는 domain의 근거 장부 검증을 통과해야 반영된다. 쓸 근거가 없으면 Unknown 또는 검토 필요 상태를 그대로 둔다.
+- 비활성(기본)일 때는 `NullEvidenceExplorer`가 `disabled`를 돌려주므로 그래프는 Deep Agent 없이 끝까지 돈다.
+- SDK 어댑터는 `infrastructure/deep_agents/`에 두고, `deepagents`는 그 PR에서 선택 의존성 그룹으로 추가한다 (예정).
+- 실행 시간·토큰·비용 추적은 Langfuse tracing 어댑터로 기록한다 (예정).
+
+## 4. 포트와 Public/Private 연결 — `application/ports.py` (구현)
+
+| 포트 | 구현체 | 상태 |
+|---|---|---|
+| `PolicyProvider.load(name) -> PolicyDocument` | `infrastructure/private/policy_loader.FilePolicyProvider` | 구현 |
+| `PromptProvider.get(name) -> Prompt` | `infrastructure/langfuse/prompts.LangfusePromptProvider` | 구현 |
+| `EvidenceExplorer.explore(request) -> EvidenceFindings` | `NullEvidenceExplorer` / Deep Agents 어댑터 | Null 구현, 어댑터 예정 |
+| 문서 수집·파서·카드 발행·보상 참고·tracing·checkpointer | — | 예정 (해당 기능 PR에서 포트 추가) |
+
+**정책 (Public/Private)**
+- 정책의 **모양**은 공개 domain 모델이 정의하고 `model_validate`로 검증한다. **값**만 비공개다.
+- `PolicyDocument`는 이름, 원본 데이터, 내용 해시(version)를 가진다. version은 재현 기록에 남긴다.
+- `JOB_MATCHING_POLICY_DIR`가 비었거나, 폴더가 없거나 비어 있으면(submodule 미초기화) `PrivateResourceUnavailable`이 난다. 기본값 대체는 없다.
+- 정책 파일의 이름과 위치는 설계·로직 담당이 Private Docs에서 정한다.
+
+**프롬프트 (Langfuse)**
+- 운영 프롬프트는 Langfuse Prompt Management에만 있다. 저장소에 `prompts/` 폴더나 대체 문구를 두지 않는다.
+- `LangfusePromptProvider`는 `JOB_MATCHING_PROMPT_LABEL`(기본 production)로 가져오고 name, version, template, config를 돌려준다.
+- 가져오기 실패, SDK fallback, 지원하지 않는 placeholder는 `PromptUnavailable`이다.
+- `Prompt.render(**variables)`가 `{{변수}}`를 채운다. 빠진 변수는 오류다.
+- LLM 노드는 사용한 프롬프트의 이름과 버전을 State의 재현 기록에 남긴다.
+- 테스트는 mock 클라이언트를 쓴다.
+
+## 5. 공통 State와 노드 입출력 계약 (예정)
+
+- 공유 상태 스키마는 설계·로직 담당이 `domain/state.py`로 가져온다. 두 사람의 경계 파일이다.
+- 방향: 지원자 한 명을 평가하는 State와, 공고 하나의 지원서 묶음을 다루는 배치 State로 나눈다. 지원자 그래프는 평가 결과를 남기고 끝나고, 순위·선별·질문·카드는 배치 그래프가 맡는다.
+- 공개 저장소로 가져올 때 정책 값(가중치, 소유권 기본값, 임계값, 밴드)은 코드 상수가 아니라 정책 데이터로 분리한다.
+- 노드 계약 원칙
+  - 노드는 State의 일부를 받아 바뀐 키만 돌려준다.
+  - LLM 출력은 Pydantic 모델로 검증한 뒤 State에 넣는다. 검증 실패가 남으면 시스템 원인으로 기록한다.
+  - 모든 등급·이의·질문은 근거 장부의 근거 ID를 가리킨다.
+- 체크포인트 직렬화 허용 타입 목록은 스키마 모듈 경로(`job_matching.domain.state`)를 기준으로 등록한다.
+- 필드 정의는 스키마가 들어온 뒤 코드가 기준이다. 이 문서는 필드를 확정하지 않는다.
+
+## 6. 권장 개발 영역
+
+| 영역 | 설계 · 로직 담당 | 그래프 · 연동 담당 |
+|---|---|---|
+| domain | 공유 상태 스키마, 점수·합의 판별·집계·순위·선별 함수 | 리뷰 |
+| 정책 데이터 | Private Docs의 정책 파일, 루브릭, Langfuse 프롬프트 원문 | 로더, 공개 fixture |
+| application/graph | 평가 노드(판단 규칙과 프롬프트 계약) | 그래프 뼈대, 서브그래프, 라우팅, Send, 재평가 연결, 체크포인트 |
+| application | — | 포트, 유스케이스, Deep Agent 호출 노드 |
+| infrastructure | — | Drive, Notion, 보상 참고 MCP, 파서, LLM, PostgreSQL, Langfuse, Deep Agents 어댑터 |
+| presentation | 카드 내용 | FastAPI, Jinja2 화면, API 스키마 |
+| 공동 | `domain/state.py`, `application/ports.py` 변경은 양쪽 리뷰 | |
+
+## 7. 함께 확정해야 할 인터페이스
+
+- 공유 상태 스키마의 공개 반입 시점과, 정책 값을 데이터로 분리하는 방식
+- 정책 파일의 이름·형식·버전 규칙 (Private Docs 위치 포함)
+- 노드별 재시도 횟수와 사람 검토 경로를 API·카드에 보이는 방식
+- 근거 추출 노드와 기준 연결(links) 태깅의 담당
+- 지원서 원본 위치 형식 (Drive 파일 ID 등)
+- Deep Agent 호출 조건, 횟수, 예산, 허용 도구
+- 문서 파서 선택과 연동 방식, 추출 실패 기준
+- API 형태 (배치 실행, 재선별, 결과 조회)와 평가 결과 판 식별 방식
+- Notion 카드 속성 이름과 선택지
+- 카드 템플릿의 위치 (Notion 발행과 화면이 함께 사용)
+
+이 항목들은 합의 전까지 코드로 확정하지 않는다.

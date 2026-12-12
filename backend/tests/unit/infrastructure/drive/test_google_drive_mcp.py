@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import pytest
 from mcp import types
 
-from agent.src.google_drive import (
+from job_matching.infrastructure.drive.google_drive import (
     ENDPOINT,
     MAX_BYTES,
     PDF_MIME,
@@ -17,7 +17,7 @@ from agent.src.google_drive import (
     BoundaryError,
     DriveError,
 )
-from agent.src.google_drive_mcp import (
+from job_matching.infrastructure.drive.google_drive_mcp import (
     ALLOWED_TOOLS,
     DriveMCP,
     discover_tools,
@@ -271,7 +271,9 @@ async def test_mcp_download_rejects_encoded_size_before_decode(adapter):
         {"id": "pdf", "mimeType": PDF_MIME, "content": "A" * (MAX_BYTES * 4 // 3 + 5)}
     )
     with (
-        patch("agent.src.google_drive_mcp.base64.b64decode") as decode,
+        patch(
+            "job_matching.infrastructure.drive.google_drive_mcp.base64.b64decode"
+        ) as decode,
         pytest.raises(BoundaryError),
     ):
         await client.download_pdf("pdf")
@@ -301,13 +303,16 @@ async def test_open_session_uses_public_transport_and_declines_approval():
 
     with (
         patch(
-            "agent.src.google_drive_mcp.httpx2.AsyncClient", return_value=http
+            "job_matching.infrastructure.drive.google_drive_mcp.httpx2.AsyncClient",
+            return_value=http,
         ) as client_factory,
         patch(
-            "agent.src.google_drive_mcp.streamable_http_client", side_effect=transport
+            "job_matching.infrastructure.drive.google_drive_mcp.streamable_http_client",
+            side_effect=transport,
         ),
         patch(
-            "agent.src.google_drive_mcp.ClientSession", return_value=session
+            "job_matching.infrastructure.drive.google_drive_mcp.ClientSession",
+            return_value=session,
         ) as factory,
     ):
         async with open_mcp_session(credentials) as connected:

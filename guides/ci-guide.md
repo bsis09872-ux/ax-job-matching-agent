@@ -24,6 +24,7 @@ CI는 코드의 정상 작동과 일관성을 검증하기 위한 것이며,
 - 브랜치 이름과 브랜치별 변경 가능 폴더는 제한하지 않습니다.
 - 변경 파일에 private-docs/ 또는 secrets/ 경로, .env, .env.*
   (.env.example 제외), .pem 또는 .key 파일이 있으면 실패합니다.
+- 변경 파일에 internal/ 아래 경로가 있거나, internal이 gitlink가 아니면 실패합니다.
 - 파일 이동 및 삭제도 비공개 파일 검사에 포함됩니다.
 
 ## 4. Code Quality
@@ -36,10 +37,16 @@ CI는 코드의 정상 작동과 일관성을 검증하기 위한 것이며,
 | Test          | Pytest     | 서비스 코드 검증                |
 | Workflow      | Actionlint | GitHub Actions 문법 검사        |
 | Security      | Gitleaks   | 비밀정보 검출                   |
-| Private Files | Git        | 비공개 폴더 추적 여부 검사      |
+| Private Files | Git        | 비공개 폴더 추적 및 submodule 경계 검사 |
 
-의존성 파일이나 테스트가 아직 없는 경우
-해당 검사는 생략됩니다.
+Private Files 검사는 다음을 확인합니다.
+
+- private-docs/ 아래 파일이 추적되지 않는지 (방어용)
+- internal이 정확히 하나의 gitlink(mode 160000)인지
+- .gitmodules에 internal submodule 하나만 허용된 URL로 있는지
+
+Code Quality는 submodule을 받지 않습니다(`submodules: false`).
+Private 저장소 자격증명 없이 모든 공개 테스트가 통과해야 합니다.
 
 현재 Python 3.13을 잠정 기준으로 사용합니다.
 
@@ -62,25 +69,25 @@ Python 및 uv가 설치된 환경에서 실행합니다.
 ### Lint 검사
 
 ```bash
-uv run ruff . .github/scripts
+uv run ruff check . .github/scripts
 ```
 
 ### Lint 자동 수정
 
 ```bash
-uv run ruff . .github/scripts --fix
+uv run ruff check . .github/scripts --fix
 ```
 
 ### Format 검사
 
 ```bash
-uvx ruff format --check . .github/scripts
+uv run ruff format --check . .github/scripts
 ```
 
 ### Format 적용
 
 ```bash
-uvx ruff format . .github/scripts
+uv run ruff format . .github/scripts
 ```
 
 자동 수정 후에는 변경 내용을 확인합니다.
@@ -96,11 +103,14 @@ uv sync --locked
 
 ### 테스트
 
-테스트 환경이 구성된 이후 사용합니다.
+pyproject.toml의 testpaths(backend/tests)를 사용합니다.
 
 ```bash
-uv run --locked pytest agent/tests -q
+uv run --locked pytest -q
+uv run --locked pytest -q --cov=job_matching --cov-report=term
 ```
+
+계층 import 규칙(backend/tests/test_architecture.py)도 이 테스트에 포함됩니다.
 
 ## 7. CI 실패 시 해결 방법
 
@@ -122,7 +132,8 @@ CI가 다시 실행됩니다.
 ## 8. 보안 원칙
 
 - API Key 및 실제 지원자 개인정보를 커밋하지 않습니다.
-- private-docs/는 Git 추적 대상에서 제외합니다.
+- Private 자료는 internal/ submodule로만 연결하고 내용을 커밋하지 않습니다.
+- private-docs/는 방어용으로 계속 Git 추적 대상에서 제외합니다.
 - CI에 불필요한 쓰기 권한을 부여하지 않습니다.
 - 일반 CI에서 실제 LLM API를 호출하지 않습니다.
 - LLM 관련 단위 테스트에는 Mock 사용을 권장합니다.
@@ -159,4 +170,5 @@ LLM을 실제로 호출하는 평가는 비용 및 실행 시간을 고려하여
 - [Code Convention](code-convention.md)
 - [Commit Convention](commit-convention.md)
 - [Langfuse Guide](langfuse-guide.md)
+- [Submodule Guide](submodule-guide.md)
 - [Repository & Collaboration Guide](../CONTRIBUTING.md)
