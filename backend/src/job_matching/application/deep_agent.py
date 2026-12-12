@@ -6,9 +6,9 @@ documents it is allowed to see and returns candidate evidence. It has no
 authority over grades, scores, ranking, selection or publishing: none of these
 contracts carries such a field, and unknown fields are rejected.
 
-Candidate evidence still has to pass the evidence ledger checks in core before
-an owner re-evaluates. When nothing usable comes back, the criterion keeps its
-Unknown or review-needed state.
+Candidate evidence still has to pass the domain layer's evidence ledger checks
+before an owner re-evaluates. When nothing usable comes back, the criterion
+keeps its Unknown or review-needed state.
 """
 
 from enum import StrEnum

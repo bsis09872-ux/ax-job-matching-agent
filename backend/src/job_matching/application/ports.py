@@ -18,7 +18,7 @@ _VARIABLE = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
 class PolicyDocument:
     """A private policy document before domain validation.
 
-    The shape is defined by core models (model_validate); only the values are
+    The shape is defined by domain models (model_validate); only the values are
     private. ``version`` identifies the exact content for reproducibility.
     """
 

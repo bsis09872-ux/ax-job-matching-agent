@@ -1,9 +1,9 @@
 """Layer import rules, checked statically so no extra dependency is needed.
 
-core/            pure domain: no framework, SDK, I/O or other layer imports
+domain/          pure domain: no framework, SDK, I/O or other layer imports
 application/     ports, use cases, graph: no infrastructure, presentation, SDKs
-infrastructure/  adapters: may use application ports and core, not graph or UI
-presentation/    may use application and core, never infrastructure directly
+infrastructure/  adapters: may use application ports and domain, not graph or UI
+presentation/    may use application and domain, never infrastructure directly
 shared/          settings and errors only
 """
 
@@ -33,7 +33,7 @@ FRAMEWORKS = ("langchain", "langchain_core", "langgraph")
 OWN = "job_matching"
 
 RULES = {
-    "core": SDKS
+    "domain": SDKS
     + FRAMEWORKS
     + tuple(
         f"{OWN}.{layer}"
@@ -61,7 +61,13 @@ RULES = {
     "presentation": (f"{OWN}.infrastructure", f"{OWN}.wiring"),
     "shared": tuple(
         f"{OWN}.{layer}"
-        for layer in ("core", "application", "infrastructure", "presentation", "wiring")
+        for layer in (
+            "domain",
+            "application",
+            "infrastructure",
+            "presentation",
+            "wiring",
+        )
     ),
 }
 
@@ -103,6 +109,6 @@ def test_no_relative_imports_cross_layers():
 
 
 def test_rules_detect_a_violation():
-    assert forbidden("langgraph.graph", RULES["core"])
+    assert forbidden("langgraph.graph", RULES["domain"])
     assert forbidden(f"{OWN}.infrastructure.drive", RULES["application"])
     assert not forbidden(f"{OWN}.application.ports", RULES["infrastructure"])
