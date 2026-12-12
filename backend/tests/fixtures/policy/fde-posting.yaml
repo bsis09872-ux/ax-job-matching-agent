@@ -1,0 +1,21 @@
+# Public test fixture. The requirement lines are invented and are NOT a real
+# job posting; the posting used in operation lives only in the private submodule.
+# Shape: job_matching.domain.state.Posting. `quote` is the posting text verbatim.
+id: fixture-posting
+role: FDE
+version: fixture-0
+required_docs: [이력서]
+optional_docs: [포트폴리오]
+requirements:
+  - id: D1
+    kind: 하는 일
+    text: &d1 "가짜 공고의 하는 일 한 줄"
+    quote: *d1
+  - id: Q1
+    kind: 자격요건
+    text: &q1 "가짜 공고의 자격요건 한 줄"
+    quote: *q1
+  - id: P1
+    kind: 우대사항
+    text: &p1 "가짜 공고의 우대사항 한 줄"
+    quote: *p1

@@ -1,0 +1,11 @@
+# Public test fixture. Values are deliberately fake and are NOT the project's
+# reference salary bands, which live only in the private submodule.
+# Shape: job_matching.domain.salary_band.SalaryBandPolicy. Levels L1..L5 in order.
+version: fixture-0
+max_base_pay: 50000
+bands:
+  L1: {min_years: 0, low: 1000, high: 2000}
+  L2: {min_years: 2, low: 2000, high: 3000}
+  L3: {min_years: 5, low: 3000, high: 4000}
+  L4: {min_years: 9, low: 4000, high: 5000}
+  L5: {min_years: 14, low: 5000, high: 6000}
