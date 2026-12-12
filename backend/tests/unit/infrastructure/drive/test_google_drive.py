@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 import pytest
 from google.auth.exceptions import RefreshError
 
-from agent.src.google_drive import (
+from job_matching.infrastructure.drive.google_drive import (
     AUTH_URI,
     ENDPOINT,
     MAX_BYTES,
@@ -29,7 +29,7 @@ from agent.src.google_drive import (
     validate_pdf,
     verify_pdf,
 )
-from agent.src.google_drive_mcp import mcp_query, validate_call
+from job_matching.infrastructure.drive.google_drive_mcp import mcp_query, validate_call
 
 
 def test_invalid_folder_cannot_inject_query():
@@ -235,10 +235,12 @@ def test_valid_token_reused_without_refresh_or_browser(oauth_files):
     original = token.read_bytes()
     with (
         patch(
-            "agent.src.google_drive.Credentials.from_authorized_user_info",
+            "job_matching.infrastructure.drive.google_drive.Credentials.from_authorized_user_info",
             return_value=creds,
         ),
-        patch("agent.src.google_drive.InstalledAppFlow") as flow,
+        patch(
+            "job_matching.infrastructure.drive.google_drive.InstalledAppFlow"
+        ) as flow,
     ):
         assert authenticate(client, token) is creds
     creds.refresh.assert_not_called()
@@ -251,7 +253,7 @@ def test_expired_token_refreshed_and_saved(oauth_files):
     creds.valid = False
     creds.refresh.side_effect = lambda _request: setattr(creds, "valid", True)
     with patch(
-        "agent.src.google_drive.Credentials.from_authorized_user_info",
+        "job_matching.infrastructure.drive.google_drive.Credentials.from_authorized_user_info",
         return_value=creds,
     ):
         assert authenticate(client, token) is creds
@@ -267,7 +269,7 @@ def test_failed_refresh_requires_user_auth(oauth_files):
     creds.refresh.side_effect = RefreshError("sensitive provider message")
     with (
         patch(
-            "agent.src.google_drive.Credentials.from_authorized_user_info",
+            "job_matching.infrastructure.drive.google_drive.Credentials.from_authorized_user_info",
             return_value=creds,
         ),
         pytest.raises(AuthenticationRequired),
@@ -292,7 +294,9 @@ def test_initial_oauth_requires_explicit_authorization_callback(oauth_files):
         authenticate(client, token)
     assert not token.exists()
     authorize = Mock(return_value=creds)
-    with patch("agent.src.google_drive.InstalledAppFlow.from_client_config") as factory:
+    with patch(
+        "job_matching.infrastructure.drive.google_drive.InstalledAppFlow.from_client_config"
+    ) as factory:
         assert (
             authenticate(client, token, project_id="test-project", authorize=authorize)
             is creds
@@ -317,7 +321,9 @@ def test_token_identity_and_endpoint_rejected_before_refresh(oauth_files, key, v
     stored[key] = value
     token.write_text(json.dumps(stored))
     with (
-        patch("agent.src.google_drive.Credentials.from_authorized_user_info") as load,
+        patch(
+            "job_matching.infrastructure.drive.google_drive.Credentials.from_authorized_user_info"
+        ) as load,
         pytest.raises(BoundaryError),
     ):
         authenticate(client, token)
@@ -343,7 +349,7 @@ def test_expanded_granted_scope_not_persisted(oauth_files):
     creds.granted_scopes = SCOPES + ["unexpected-scope"]
     with (
         patch(
-            "agent.src.google_drive.Credentials.from_authorized_user_info",
+            "job_matching.infrastructure.drive.google_drive.Credentials.from_authorized_user_info",
             return_value=creds,
         ),
         pytest.raises(BoundaryError),
@@ -358,7 +364,7 @@ def test_oauth_provider_exception_is_redacted(oauth_files):
     creds.refresh.side_effect = RuntimeError("do-not-expose-this-response")
     with (
         patch(
-            "agent.src.google_drive.Credentials.from_authorized_user_info",
+            "job_matching.infrastructure.drive.google_drive.Credentials.from_authorized_user_info",
             return_value=creds,
         ),
         pytest.raises(DriveError) as caught,
@@ -458,7 +464,10 @@ def test_api_download_returns_bytes_without_artifacts(
         assert kwargs["chunksize"] == 256 * 1024
         return Mock(next_chunk=lambda: (buffer.write(data), True))
 
-    with patch("agent.src.google_drive.MediaIoBaseDownload", side_effect=downloader):
+    with patch(
+        "job_matching.infrastructure.drive.google_drive.MediaIoBaseDownload",
+        side_effect=downloader,
+    ):
         assert download_pdf(service, "folder", "pdf") == data
     assert not list(tmp_path.iterdir())
 
@@ -470,7 +479,10 @@ def test_api_download_size_guard_stops_stream(pdf_service):
         return Mock(next_chunk=lambda: (buffer.seek(MAX_BYTES + 1), False))
 
     with (
-        patch("agent.src.google_drive.MediaIoBaseDownload", side_effect=downloader),
+        patch(
+            "job_matching.infrastructure.drive.google_drive.MediaIoBaseDownload",
+            side_effect=downloader,
+        ),
         pytest.raises(BoundaryError),
     ):
         download_pdf(service, "folder", "pdf")
@@ -495,9 +507,9 @@ def test_pdf_bytes_size_and_checksum_validation(pdf_service):
 
 def test_drive_client_uses_timeout_without_discovery_cache():
     with (
-        patch("agent.src.google_drive.build") as build,
-        patch("agent.src.google_drive.AuthorizedHttp"),
-        patch("agent.src.google_drive.Http") as http,
+        patch("job_matching.infrastructure.drive.google_drive.build") as build,
+        patch("job_matching.infrastructure.drive.google_drive.AuthorizedHttp"),
+        patch("job_matching.infrastructure.drive.google_drive.Http") as http,
     ):
         create_drive_service(Mock())
         http.assert_called_once_with(timeout=45)

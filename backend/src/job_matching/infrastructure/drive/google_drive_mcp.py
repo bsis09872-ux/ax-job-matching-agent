@@ -15,7 +15,7 @@ from jsonschema.exceptions import SchemaError, ValidationError
 from mcp import ClientSession, types
 from mcp.client.streamable_http import streamable_http_client
 
-from agent.src.google_drive import (
+from job_matching.infrastructure.drive.google_drive import (
     ENDPOINT,
     FOLDER_MIME,
     MAX_BYTES,
