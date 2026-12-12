@@ -11,8 +11,9 @@ GitHub에 실행용 프롬프트 원문을 중복 관리하지 않는 것을 기
 | 대상 | 위치 |
 |---|---|
 | 프롬프트 원문 및 버전 | Langfuse |
-| 프롬프트 호출 코드 | agent/src/ |
-| 입력 및 출력 스키마 | agent/src/ |
+| 프롬프트 조회 포트 | backend/src/job_matching/application/ports.py (PromptProvider) |
+| Langfuse 어댑터 | backend/src/job_matching/infrastructure/langfuse/prompts.py |
+| 입력 및 출력 스키마 | backend/src/job_matching/ (domain, application) |
 | 설계 근거 및 실험 기록 | lab/docs/ |
 | 실행 추적 및 평가 기록 | Langfuse 및 승인된 결과 자료 |
 

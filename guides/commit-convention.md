@@ -32,11 +32,12 @@ type(scope): subject
 | Scope | 설명 |
 |---|---|
 | lab | 조사 및 설계 |
-| agent | 서비스 코드 및 데이터 |
+| backend | 서비스 코드 및 테스트 (backend/) |
 | repo | 공통 환경 및 협업 문서 |
 | ci | 자동화 설정 |
 
 경로와 Scope의 대응은 6절을 따릅니다.
+2026-12-12 이전 커밋은 agent/ 폴더 기준의 Scope agent를 사용했습니다. 새 커밋은 backend를 씁니다.
 guides, docs, src, workflows는 Scope로 쓰지 않습니다.
 
 ## 4. 작성 예시
@@ -46,9 +47,9 @@ docs(lab): add Toss company research
 docs(lab): define candidate schema
 docs(lab): update meeting notes
 
-feat(agent): implement screening node
-fix(agent): handle invalid LLM output
-test(agent): add screening test cases
+feat(backend): implement screening node
+fix(backend): handle invalid LLM output
+test(backend): add screening test cases
 
 chore(repo): configure gitignore
 docs(repo): add collaboration guide
@@ -84,16 +85,16 @@ diff가 삭제와 추가의 유사도로 rename을 판별합니다.
 이름만 바꾸는 커밋에서는 git mv를 사용합니다.
 
 ```text
-git mv agent/src/screeningNode.py agent/src/screening_node.py
+git mv backend/src/job_matching/screeningNode.py backend/src/job_matching/screening_node.py
 git diff --cached
-git commit -m "refactor(agent): rename screeningNode.py to screening_node.py"
+git commit -m "refactor(backend): rename screeningNode.py to screening_node.py"
 ```
 
 내용 수정은 다음 커밋에서 합니다.
 
 ```text
-refactor(agent): rename screeningNode.py to screening_node.py
-refactor(agent): validate screening node output
+refactor(backend): rename screeningNode.py to screening_node.py
+refactor(backend): validate screening node output
 ```
 
 같은 영역에서 같은 목적의 이름 정리는 한 커밋으로 묶을 수 있습니다.
@@ -103,7 +104,7 @@ refactor(agent): validate screening node output
 
 ### Type과 Scope
 
-Scope는 3절의 lab, agent, repo, ci만 사용합니다.
+Scope는 3절의 lab, backend, repo, ci만 사용합니다.
 Scope는 바뀌는 폴더의 영역에 맞춥니다.
 폴더 이름 자체를 Scope로 쓰지 않습니다.
 
@@ -111,8 +112,8 @@ Scope는 바뀌는 폴더의 영역에 맞춥니다.
 |---|---|---|
 | lab/ 문서 | docs | lab |
 | lab/ 그 외 파일 | refactor | lab |
-| agent/ 코드, 데이터 | refactor | agent |
-| agent/tests/ | test | agent |
+| backend/ 코드 | refactor | backend |
+| backend/tests/ | test | backend |
 | guides/ | docs | repo |
 | 루트 문서 | docs | repo |
 | 루트 설정 | chore | repo |
@@ -126,10 +127,10 @@ Scope는 바뀌는 폴더의 영역에 맞춥니다.
 Subject에는 이전 이름과 새 이름을 적습니다.
 
 ```text
-refactor(agent): rename screeningNode.py to screening_node.py
+refactor(backend): rename screeningNode.py to screening_node.py
 docs(lab): rename meeting note to 2026-12-09-meeting.md
 docs(repo): rename Code Convention.md to code-convention.md
-test(agent): rename screening test to test_screening_node.py
+test(backend): rename screening test to test_screening_node.py
 ci(ci): rename RepositoryPolicy.yaml to repository-policy.yml
 chore(repo): rename Env.example to .env.example
 docs(lab): 회의록 파일명을 2026-12-09-meeting.md로 변경
@@ -138,7 +139,7 @@ docs(lab): 회의록 파일명을 2026-12-09-meeting.md로 변경
 다음은 사용하지 않습니다.
 
 ```text
-refactor(agent): update files
+refactor(backend): update files
 docs(guides): rename docs
 chore(repo): 수정
 refactor(src): move screening node
@@ -146,4 +147,4 @@ refactor(src): move screening node
 
 update, 수정만으로는 어떤 파일이 바뀌었는지 알 수 없습니다.
 Scope guides, src는 3절에 없습니다.
-guides/ 문서는 Scope repo, agent/src/ 코드는 Scope agent입니다.
+guides/ 문서는 Scope repo, backend/src/ 코드는 Scope backend입니다.
