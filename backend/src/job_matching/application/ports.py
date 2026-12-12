@@ -1,0 +1,70 @@
+"""Ports: what the application needs from the outside world.
+
+Infrastructure adapters implement these protocols and wiring.py injects them.
+Graph nodes and use cases depend on these protocols, never on SDK clients.
+"""
+
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
+from job_matching.application.deep_agent import EvidenceFindings, EvidenceRequest
+
+_VARIABLE = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
+
+
+@dataclass(frozen=True)
+class PolicyDocument:
+    """A private policy document before domain validation.
+
+    The shape is defined by core models (model_validate); only the values are
+    private. ``version`` identifies the exact content for reproducibility.
+    """
+
+    name: str
+    data: Mapping[str, Any]
+    version: str
+
+
+class PolicyProvider(Protocol):
+    def load(self, name: str) -> PolicyDocument: ...
+
+
+@dataclass(frozen=True)
+class Prompt:
+    """A managed prompt. Text lives in Langfuse, never in this repository."""
+
+    name: str
+    version: int
+    template: str | tuple[Mapping[str, str], ...]
+    config: Mapping[str, Any] = field(default_factory=dict)
+
+    def render(self, **variables: str) -> str | list[dict[str, str]]:
+        """Fill ``{{name}}`` placeholders; a missing variable is an error."""
+
+        def fill(text: str) -> str:
+            def replace(match: re.Match[str]) -> str:
+                key = match.group(1)
+                if key not in variables:
+                    raise KeyError(f"Prompt {self.name!r} needs variable {key!r}")
+                return variables[key]
+
+            return _VARIABLE.sub(replace, text)
+
+        if isinstance(self.template, str):
+            return fill(self.template)
+        return [
+            {**message, "content": fill(message["content"])}
+            for message in self.template
+        ]
+
+
+class PromptProvider(Protocol):
+    def get(self, name: str) -> Prompt: ...
+
+
+class EvidenceExplorer(Protocol):
+    """Optional Deep Agent boundary. See application/deep_agent.py."""
+
+    async def explore(self, request: EvidenceRequest) -> EvidenceFindings: ...
