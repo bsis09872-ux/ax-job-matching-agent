@@ -17,7 +17,8 @@ ax-job-matching-agent/
 ├── backend/
 │   ├── README.md
 │   ├── src/job_matching/
-│   │   ├── domain/                              예정
+│   │   ├── domain/                              구현 (state.py, eval_weights.py, consensus.py,
+│   │   │                                              ranking.py, selection.py, salary_band.py)
 │   │   ├── application/
 │   │   │   ├── ports.py                         구현
 │   │   │   ├── deep_agent.py                    구현
@@ -34,7 +35,7 @@ ax-job-matching-agent/
 │   │   └── wiring.py                            구현
 │   └── tests/
 │       ├── conftest.py                          오프라인 가드
-│       ├── fixtures/policy/                     가짜 정책 값
+│       ├── fixtures/policy/                     가짜 정책 값 (실제 정책 파일과 같은 이름·모양)
 │       ├── unit/…                               계층별 단위 테스트
 │       └── test_architecture.py                 계층 import 규칙
 ├── internal/                    Private Docs submodule (gitlink)
@@ -110,7 +111,16 @@ ax-job-matching-agent/
 - 정책의 **모양**은 공개 domain 모델이 정의하고 `model_validate`로 검증한다. **값**만 비공개다.
 - `PolicyDocument`는 이름, 원본 데이터, 내용 해시(version)를 가진다. version은 재현 기록에 남긴다.
 - `JOB_MATCHING_POLICY_DIR`가 비었거나, 폴더가 없거나 비어 있으면(submodule 미초기화) `PrivateResourceUnavailable`이 난다. 기본값 대체는 없다.
-- 정책 파일의 이름과 위치는 설계·로직 담당이 Private Docs에서 정한다.
+- 정책 파일의 이름과 위치는 설계·로직 담당이 Private Docs에서 정한다. 파일 하나가 domain 모델 하나에 대응하고(감싸는 키 없음), 정책 모델에는 기본값이 없다. 빠진 키는 읽는 순간 오류다.
+
+  | 정책 이름 | 검증하는 모델 |
+  |---|---|
+  | `fde-posting` | `domain.state.Posting` |
+  | `fde-evaluation-policy` | `domain.state.EvaluationPolicy` |
+  | `fde-selection-policy` | `domain.state.SelectionPolicy` |
+  | `salary-band` | `domain.salary_band.SalaryBandPolicy` |
+
+  이 짝은 `backend/tests/unit/test_policy_contract.py`가 가짜 값 fixture로 검사한다.
 
 **프롬프트 (Langfuse)**
 - 운영 프롬프트는 Langfuse Prompt Management에만 있다. 저장소에 `prompts/` 폴더나 대체 문구를 두지 않는다.
@@ -120,17 +130,18 @@ ax-job-matching-agent/
 - LLM 노드는 사용한 프롬프트의 이름과 버전을 State의 재현 기록에 남긴다.
 - 테스트는 mock 클라이언트를 쓴다.
 
-## 5. 공통 State와 노드 입출력 계약 (예정)
+## 5. 공통 State와 노드 입출력 계약 (State 구현 · 노드 예정)
 
-- 공유 상태 스키마는 설계·로직 담당이 `domain/state.py`로 가져온다. 두 사람의 경계 파일이다.
-- 방향: 지원자 한 명을 평가하는 State와, 공고 하나의 지원서 묶음을 다루는 배치 State로 나눈다. 지원자 그래프는 평가 결과를 남기고 끝나고, 순위·선별·질문·카드는 배치 그래프가 맡는다.
-- 공개 저장소로 가져올 때 정책 값(가중치, 소유권 기본값, 임계값, 밴드)은 코드 상수가 아니라 정책 데이터로 분리한다.
+- 공유 상태 스키마는 `domain/state.py`에 있다 (구현). 두 사람의 경계 파일이다.
+- 지원자 한 명을 평가하는 State(`ApplicantState`)와, 공고 하나의 지원서 묶음을 다루는 배치 State(`BatchState`)로 나뉜다. 지원자 그래프는 평가 결과를 남기고 끝나고, 순위·선별·질문·카드는 배치 그래프가 맡는다.
+- 정책 값(가중치, 소유권, 횟수 한도, 임계값, 선별 설정, 밴드)은 코드 상수가 아니라 정책 데이터에 있다. domain 함수는 정책을 인자로 받는다.
+- 점수·합의 규칙·순위·선별·보상 밴드 계산은 domain의 순수 함수로 구현되어 있다. 이 함수를 노드로 감싸 잇는 그래프는 예정이다.
 - 노드 계약 원칙
   - 노드는 State의 일부를 받아 바뀐 키만 돌려준다.
   - LLM 출력은 Pydantic 모델로 검증한 뒤 State에 넣는다. 검증 실패가 남으면 시스템 원인으로 기록한다.
   - 모든 등급·이의·질문은 근거 장부의 근거 ID를 가리킨다.
 - 체크포인트 직렬화 허용 타입 목록은 스키마 모듈 경로(`job_matching.domain.state`)를 기준으로 등록한다.
-- 필드 정의는 스키마가 들어온 뒤 코드가 기준이다. 이 문서는 필드를 확정하지 않는다.
+- 필드 정의는 코드가 기준이다. 이 문서는 필드를 옮겨 적지 않는다.
 
 ## 6. 권장 개발 영역
 
@@ -146,8 +157,7 @@ ax-job-matching-agent/
 
 ## 7. 함께 확정해야 할 인터페이스
 
-- 공유 상태 스키마의 공개 반입 시점과, 정책 값을 데이터로 분리하는 방식
-- 정책 파일의 이름·형식·버전 규칙 (Private Docs 위치 포함)
+- 정책 버전 규칙 — 정책 파일 안의 version, 로더가 내는 내용 해시, submodule SHA 가운데 무엇을 재현 기록에 남기는가
 - 노드별 재시도 횟수와 사람 검토 경로를 API·카드에 보이는 방식
 - 근거 추출 노드와 기준 연결(links) 태깅의 담당
 - 지원서 원본 위치 형식 (Drive 파일 ID 등)

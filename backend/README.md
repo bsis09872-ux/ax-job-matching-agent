@@ -7,7 +7,7 @@ import 이름은 `job_matching`, 배포 이름은 `ax-job-matching-agent`다.
 
 | 폴더 | 관리 대상 | 상태 |
 |---|---|---|
-| src/job_matching/domain/ | 공유 상태 스키마와 순수 판단 로직 | 예정 |
+| src/job_matching/domain/ | 공유 상태 스키마와 순수 판단 로직 | 스키마·점수·합의 규칙·순위·선별·보상 밴드 구현 |
 | src/job_matching/application/ | 포트, Deep Agent 계약, LangGraph 그래프, 유스케이스 | 포트·계약 구현, 그래프·유스케이스 예정 |
 | src/job_matching/infrastructure/ | 외부 서비스 어댑터 | Drive·정책 로더·Langfuse 프롬프트·Null Deep Agent 구현, 나머지 예정 |
 | src/job_matching/presentation/ | FastAPI REST, Jinja2 화면 | 예정 |

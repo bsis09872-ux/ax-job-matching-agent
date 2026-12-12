@@ -18,7 +18,7 @@
 ```text
 backend/
   src/job_matching/      Python 패키지 (import 이름: job_matching)
-    domain/              Domain: 순수 모델과 함수                     (예정)
+    domain/              Domain: 순수 모델과 함수 (state.py, 점수·합의·순위·선별·보상 밴드)
     application/         ports.py, deep_agent.py, graph/(예정), use_cases/(예정)
     infrastructure/      drive/, private/, langfuse/, deep_agents/, …
     presentation/        FastAPI + Jinja2                              (예정)
