@@ -1,0 +1,108 @@
+"""Layer import rules, checked statically so no extra dependency is needed.
+
+core/            pure domain: no framework, SDK, I/O or other layer imports
+application/     ports, use cases, graph: no infrastructure, presentation, SDKs
+infrastructure/  adapters: may use application ports and core, not graph or UI
+presentation/    may use application and core, never infrastructure directly
+shared/          settings and errors only
+"""
+
+import ast
+from pathlib import Path
+
+import pytest
+
+PACKAGE = Path(__file__).parents[1] / "src" / "job_matching"
+
+SDKS = (
+    "deepagents",
+    "fastapi",
+    "google",
+    "googleapiclient",
+    "google_auth_httplib2",
+    "google_auth_oauthlib",
+    "httplib2",
+    "httpx",
+    "httpx2",
+    "langfuse",
+    "mcp",
+    "psycopg",
+    "starlette",
+)
+FRAMEWORKS = ("langchain", "langchain_core", "langgraph")
+OWN = "job_matching"
+
+RULES = {
+    "core": SDKS
+    + FRAMEWORKS
+    + tuple(
+        f"{OWN}.{layer}"
+        for layer in (
+            "application",
+            "infrastructure",
+            "presentation",
+            "shared",
+            "wiring",
+            "main",
+        )
+    ),
+    "application": SDKS
+    + tuple(
+        f"{OWN}.{layer}"
+        for layer in ("infrastructure", "presentation", "wiring", "main")
+    ),
+    "infrastructure": (
+        f"{OWN}.application.use_cases",
+        f"{OWN}.application.graph",
+        f"{OWN}.presentation",
+        f"{OWN}.wiring",
+        f"{OWN}.main",
+    ),
+    "presentation": (f"{OWN}.infrastructure", f"{OWN}.wiring"),
+    "shared": tuple(
+        f"{OWN}.{layer}"
+        for layer in ("core", "application", "infrastructure", "presentation", "wiring")
+    ),
+}
+
+
+def imported_modules(path: Path) -> list[str]:
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    names = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.extend(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+            names.append(node.module)
+    return names
+
+
+def forbidden(module: str, prefixes: tuple[str, ...]) -> bool:
+    return any(module == p or module.startswith(f"{p}.") for p in prefixes)
+
+
+def cases():
+    for layer, prefixes in RULES.items():
+        for path in sorted((PACKAGE / layer).rglob("*.py")):
+            yield pytest.param(path, prefixes, id=path.relative_to(PACKAGE).as_posix())
+
+
+@pytest.mark.parametrize(("path", "prefixes"), list(cases()))
+def test_layer_imports(path, prefixes):
+    violations = [m for m in imported_modules(path) if forbidden(m, prefixes)]
+    assert not violations, f"{path.name} imports {violations}"
+
+
+def test_no_relative_imports_cross_layers():
+    for path in PACKAGE.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        relative = [
+            n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.level > 1
+        ]
+        assert not relative, f"{path} uses parent-relative imports"
+
+
+def test_rules_detect_a_violation():
+    assert forbidden("langgraph.graph", RULES["core"])
+    assert forbidden(f"{OWN}.infrastructure.drive", RULES["application"])
+    assert not forbidden(f"{OWN}.application.ports", RULES["infrastructure"])
