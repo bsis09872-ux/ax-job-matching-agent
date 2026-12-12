@@ -1,0 +1,14 @@
+# Public test fixture. Values are deliberately fake and are NOT the project's
+# selection policy, which lives only in the private submodule.
+# Shape: job_matching.domain.state.SelectionPolicy. Only the value for the chosen
+# mode is set (ratio | top_k | hiring_target + multiplier); the others stay null.
+version: fixture-0
+mode: ratio
+ratio: 0.6
+top_k: null
+hiring_target: null
+multiplier: null
+ranking_scope: per_track
+rounding: ceil
+include_boundary_ties: true
+boundary_overlap: pending

@@ -1,0 +1,11 @@
+# Public test fixture. Values are deliberately fake and are NOT the project's
+# evaluation policy, which lives only in the private submodule.
+# Shape: job_matching.domain.state.EvaluationPolicy (no defaults; every key is required).
+version: fixture-0
+rubric_version: fixture-0
+weights:
+  경력: {C1: 30, C2: 20, C3: 20, C4: 20, C5: 10}
+owners: {C1: Tech Lead, C2: Tech Lead, C3: Tech Lead, C4: Tech Lead, C5: HR Agent}
+max_rounds: 2
+max_supplements: 1
+min_text_chars: 50

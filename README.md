@@ -358,11 +358,11 @@ flowchart TB
 ## 8. 저장소 구조와 개발
 
 > [!NOTE]
-> 지금 저장소에 있는 것은 계층 구조, 외부 연동 경계(포트), Google Drive 어댑터, 정책 로더, Langfuse 프롬프트 어댑터, Deep Agent 호출 계약과 테스트다. 평가 그래프 · 평가 노드 · API · 화면은 아직 구현되지 않았다.
+> 지금 저장소에 있는 것은 계층 구조, 공유 상태 스키마와 판단 로직(점수 · 합의 규칙 · 순위 · 선별 · 보상 참고 밴드), 외부 연동 경계(포트), Google Drive 어댑터, 정책 로더, Langfuse 프롬프트 어댑터, Deep Agent 호출 계약과 테스트다. 평가 그래프 · 평가 노드 · API · 화면은 아직 구현되지 않았다.
 
 ```text
 backend/src/job_matching/
-  domain/           순수 모델과 판단 로직 (예정)
+  domain/           순수 모델과 판단 로직
   application/      포트 · Deep Agent 계약 · LangGraph 그래프 (예정) · 유스케이스 (예정)
   infrastructure/   Drive · 정책 로더 · Langfuse · Deep Agents 등 외부 어댑터
   presentation/     FastAPI + Jinja2 (예정)
