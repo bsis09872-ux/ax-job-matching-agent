@@ -9,6 +9,8 @@ Synthetic documents are UTF-8 text whose lines steer the stand-ins:
 
     C1 3 <text>             fact linked to C1, grade 3 for its owner
     이의 C2 사실 2 <text>    fact linked to C2; the non-owner challenges it
+    이의 C2 사실 2 고수 <text>  same, but the owner keeps its grade after review,
+                            so the conflict stays open ("검토 필요")
     연차 5                   years of experience
     희망 기본급 6000          desired base pay (만원)
     희망 총보상 8000          desired total pay (not compared to the band)
@@ -46,6 +48,7 @@ from job_matching.domain.state import (
 DEMO_PHONE = "010-0000-0000"  # synthetic; the masker must remove it before State
 _GRADE = re.compile(r"^(C[1-5]) ([1-4]) ")
 _CHALLENGE = re.compile(r"^이의 (C[1-5]) (사실|해석) ([1-4]) ")
+_HOLD = re.compile(r"^이의 C[1-5] (사실|해석) [1-4] 고수 ")
 SALARY_FAILS_AT_YEARS = 13.0  # synthetic trigger: the demo salary lookup fails
 
 
@@ -118,7 +121,8 @@ def _hint(fact: Fact) -> tuple[str, int | None, tuple[str, int] | None]:
 class DemoEvaluator:
     """EvaluatorAgent that grades owned criteria from the directive lines.
 
-    After a conflict review the owner adopts the challenger's proposed grade.
+    After a conflict review the owner adopts the challenger's proposed grade,
+    unless the challenge line says 고수 (then the conflict is left unresolved).
     """
 
     who: str
@@ -134,7 +138,11 @@ class DemoEvaluator:
             grades = [g for f in linked if (g := _hint(f)[1]) is not None]
             grade = max(grades) if grades else None
             if any(r.criterion_id == c for r in request.reviews):
-                proposed = [p[1] for f in linked if (p := _hint(f)[2]) is not None]
+                proposed = [
+                    p[1]
+                    for f in linked
+                    if (p := _hint(f)[2]) is not None and not _HOLD.match(f.claim)
+                ]
                 grade = proposed[0] if proposed else grade
             evals.append(
                 CriterionEval(

@@ -11,13 +11,13 @@
     "salary-band": "8e17289f767d1c9499e78b5c0091a64ab8a956b127b0cfd8ced9fe382666fe15"
   },
   "selection_policy_version": "fixture-0",
-  "results_version": "sha256:9cc1dadba9af26046f7fb42f38bffef927c25077c14256a75d3e00c1882f09f7",
+  "results_version": "sha256:e7ef0b7ce6bf3d05ca5de49f269b9ce3fbc7e9481cd22be53b51209eaca89897",
   "counts": {
-    "applications": 8,
-    "evaluated": 8,
-    "rankable": 6,
-    "selected": 4,
-    "excluded": 2
+    "applications": 12,
+    "evaluated": 12,
+    "rankable": 7,
+    "selected": 5,
+    "excluded": 5
   },
   "selections": [
     {
@@ -26,13 +26,13 @@
       "target": 0,
       "selected": 0,
       "tie_added": 0,
-      "excluded": 1
+      "excluded": 4
     },
     {
       "scope": "경력",
-      "n": 6,
-      "target": 4,
-      "selected": 4,
+      "n": 7,
+      "target": 5,
+      "selected": 5,
       "tie_added": 0,
       "excluded": 1
     }
@@ -134,6 +134,39 @@
       "issues": []
     },
     {
+      "application_id": "D09",
+      "name": "데모 지원자 타",
+      "track": "경력",
+      "portfolio_submitted": false,
+      "status": "selected",
+      "rank": {
+        "application_id": "D09",
+        "scope": "경력",
+        "rank": 3,
+        "value": 66.7,
+        "low": 53.3,
+        "high": 73.3
+      },
+      "score": {
+        "value": 66.7,
+        "low": 53.3,
+        "high": 73.3,
+        "coverage": 80.0,
+        "unknown": [],
+        "unresolved": [
+          "C3"
+        ]
+      },
+      "salary_status": "success",
+      "salary_level": "L4",
+      "supplement": "not_run",
+      "risks": 1,
+      "questions": 1,
+      "card_url": "local://demo-cards/demo-0005",
+      "card_markdown": "# 평가 카드 — 데모 지원자 타\n\n서류 평가를 정리한 참고 자료다. 결정과 사유는 인사팀이 카드 속성에 적는다.\n\n| 대표 점수 | 가능 범위 | 기준 확인율 |\n| --- | --- | --- |\n| 66.7 | 53.3 ~ 73.3 | 80.0% |\n\n- 순위: 경력 3위 (트랙 경력)\n- 포트폴리오: 미제출\n- 이력서 원본: demo/D09/resume\n\n기준 확인율은 등급이 확정된 기준의 가중치 비중이다. 가능성이나 신뢰도를 뜻하지 않는다.\n\n## 01. 지원자 요약\n\n확정된 기준 가운데 등급이 높은 순으로, 그 기준의 첫 근거를 옮겼다.\n\n- C1 3 a (C1 직무 적합 · F1)\n- C2 3 b (C2 임팩트 근거 · F2)\n- C4 3 d (C4 설계 · 검증 판단 · F5)\n\n## 02. 기준별 평가\n\n등급: 1 키워드 나열 · 2 수행 · 3 수치 있는 성과 · 4 반복된 성과. 등급이 없는 기준은 상태를 본다.\n\n| 기준 | 등급 | 상태 | 소유자 |\n| --- | --- | --- | --- |\n| C1 직무 적합 | 3 | 확정 | Tech Lead |\n| C2 임팩트 근거 | 3 | 확정 | Tech Lead |\n| C3 실행 · 개선 사이클 | — | 검토 필요 | Tech Lead |\n| C4 설계 · 검증 판단 | 3 | 확정 | Tech Lead |\n| C5 현장 안착 · 협업 | 3 | 확정 | HR Agent |\n\n## 03. 평가 근거\n\n### C1 직무 적합\n\n이유: 합성 근거 (데모)\n\n**F1** (이력서 · 프로젝트) C1 3 a\n> C1 3 a\n\n### C2 임팩트 근거\n\n이유: 합성 근거 (데모)\n\n**F2** (이력서 · 프로젝트) C2 3 b\n> C2 3 b\n\n### C3 실행 · 개선 사이클\n\n이유: 합성 근거 (데모)\n\n**F3** (이력서 · 프로젝트) C3 4 c\n> C3 4 c\n\n**F4** (이력서 · 프로젝트) 이의 C3 사실 2 고수 c\n> 이의 C3 사실 2 고수 c\n\n### C4 설계 · 검증 판단\n\n이유: 합성 근거 (데모)\n\n**F5** (이력서 · 프로젝트) C4 3 d\n> C4 3 d\n\n### C5 현장 안착 · 협업\n\n이유: 합성 근거 (데모)\n\n**F6** (이력서 · 프로젝트) C5 3 e\n> C5 3 e\n\n## 04. 평가자 간 합의 결과\n\n두 평가자의 점수를 평균하지 않는다. 기준의 소유자가 등급을 매기고, 다른 평가자는 근거를 단 이의만 낸다.\n\n| 기준 | 들어온 이의 | 마지막 회차 | 상태 |\n| --- | --- | --- | --- |\n| C1 직무 적합 | 없음 | 1 | 확정 |\n| C2 임팩트 근거 | 없음 | 1 | 확정 |\n| C3 실행 · 개선 사이클 | 1건 | 2 | 검토 필요 |\n| C4 설계 · 검증 판단 | 없음 | 1 | 확정 |\n| C5 현장 안착 · 협업 | 없음 | 1 | 확정 |\n\n- **C3 에 들어온 이의** (사실 · 제안 등급 2 · 근거 F4): 합성 이의 (데모)\n\n## 05. Unknown 및 추가 확인 사항\n\nUnknown 과 검토 필요 기준은 대표 점수에 넣지 않았고 가능 범위에만 들어 있다.\n\n- Unknown 기준: 없음\n- 검토 필요 기준: C3 실행 · 개선 사이클\n\n## 06. 면접 질문\n\n### 직무 인터뷰\n\n- 합성 면접 질문 (데모) (Unknown)\n\n### 문화 인터뷰\n\n- 없음\n\n## 07. 보상 참고\n\n가정 밴드에 견준 참고 정보다. 점수 · 순위 · 선별에 쓰지 않았다. 금액은 싣지 않는다.\n\n- 참고 레벨 L4 · 희망 기본급이 가정 밴드 안에 있다.\n\n## 08. 재현 정보\n\n- 배치 demo-sample · 지원자 ID D09\n- 선별 정책 판 fixture-0\n- 평가 정책 fixture-0 · 루브릭 fixture-0\n- 모델 demo-synthetic\n",
+      "issues": []
+    },
+    {
       "application_id": "D03",
       "name": "데모 지원자 다",
       "track": "경력",
@@ -142,7 +175,7 @@
       "rank": {
         "application_id": "D03",
         "scope": "경력",
-        "rank": 4,
+        "rank": 5,
         "value": 56.7,
         "low": 56.7,
         "high": 56.7
@@ -161,7 +194,7 @@
       "risks": 1,
       "questions": 1,
       "card_url": "local://demo-cards/demo-0003",
-      "card_markdown": "# 평가 카드 — 데모 지원자 다\n\n서류 평가를 정리한 참고 자료다. 결정과 사유는 인사팀이 카드 속성에 적는다.\n\n| 대표 점수 | 가능 범위 | 기준 확인율 |\n| --- | --- | --- |\n| 56.7 | 56.7 ~ 56.7 | 100.0% |\n\n- 순위: 경력 4위 (트랙 경력)\n- 포트폴리오: 미제출\n- 이력서 원본: demo/D03/resume\n\n기준 확인율은 등급이 확정된 기준의 가중치 비중이다. 가능성이나 신뢰도를 뜻하지 않는다.\n\n## 01. 지원자 요약\n\n확정된 기준 가운데 등급이 높은 순으로, 그 기준의 첫 근거를 옮겼다.\n\n- C5 4 e (C5 현장 안착 · 협업 · F6)\n- C1 3 a (C1 직무 적합 · F1)\n- C3 3 c (C3 실행 · 개선 사이클 · F4)\n\n## 02. 기준별 평가\n\n등급: 1 키워드 나열 · 2 수행 · 3 수치 있는 성과 · 4 반복된 성과. 등급이 없는 기준은 상태를 본다.\n\n| 기준 | 등급 | 상태 | 소유자 |\n| --- | --- | --- | --- |\n| C1 직무 적합 | 3 | 확정 | Tech Lead |\n| C2 임팩트 근거 | 2 | 확정 | Tech Lead |\n| C3 실행 · 개선 사이클 | 3 | 확정 | Tech Lead |\n| C4 설계 · 검증 판단 | 2 | 확정 | Tech Lead |\n| C5 현장 안착 · 협업 | 4 | 확정 | HR Agent |\n\n## 03. 평가 근거\n\n### C1 직무 적합\n\n이유: 합성 근거 (데모)\n\n**F1** (이력서 · 프로젝트) C1 3 a\n> C1 3 a\n\n### C2 임팩트 근거\n\n이유: 합성 근거 (데모)\n\n**F2** (이력서 · 프로젝트) C2 3 b\n> C2 3 b\n\n**F3** (이력서 · 프로젝트) 이의 C2 사실 2 b\n> 이의 C2 사실 2 b\n\n### C3 실행 · 개선 사이클\n\n이유: 합성 근거 (데모)\n\n**F4** (이력서 · 프로젝트) C3 3 c\n> C3 3 c\n\n### C4 설계 · 검증 판단\n\n이유: 합성 근거 (데모)\n\n**F5** (이력서 · 프로젝트) C4 2 d\n> C4 2 d\n\n### C5 현장 안착 · 협업\n\n이유: 합성 근거 (데모)\n\n**F6** (이력서 · 프로젝트) C5 4 e\n> C5 4 e\n\n## 04. 평가자 간 합의 결과\n\n두 평가자의 점수를 평균하지 않는다. 기준의 소유자가 등급을 매기고, 다른 평가자는 근거를 단 이의만 낸다.\n\n| 기준 | 들어온 이의 | 마지막 회차 | 상태 |\n| --- | --- | --- | --- |\n| C1 직무 적합 | 없음 | 1 | 확정 |\n| C2 임팩트 근거 | 1건 | 2 | 확정 |\n| C3 실행 · 개선 사이클 | 없음 | 1 | 확정 |\n| C4 설계 · 검증 판단 | 없음 | 1 | 확정 |\n| C5 현장 안착 · 협업 | 없음 | 1 | 확정 |\n\n- **C2 에 들어온 이의** (사실 · 제안 등급 2 · 근거 F3): 합성 이의 (데모)\n\n## 05. Unknown 및 추가 확인 사항\n\nUnknown 과 검토 필요 기준은 대표 점수에 넣지 않았고 가능 범위에만 들어 있다.\n\n- Unknown 기준: 없음\n- 검토 필요 기준: 없음\n\n## 06. 면접 질문\n\n### 직무 인터뷰\n\n- 합성 면접 질문 (데모) (Unknown)\n\n### 문화 인터뷰\n\n- 없음\n\n## 07. 보상 참고\n\n가정 밴드에 견준 참고 정보다. 점수 · 순위 · 선별에 쓰지 않았다. 금액은 싣지 않는다.\n\n- 참고 레벨 L2 · 희망 기본급이 가정 밴드 안에 있다.\n\n## 08. 재현 정보\n\n- 배치 demo-sample · 지원자 ID D03\n- 선별 정책 판 fixture-0\n- 평가 정책 fixture-0 · 루브릭 fixture-0\n- 모델 demo-synthetic\n",
+      "card_markdown": "# 평가 카드 — 데모 지원자 다\n\n서류 평가를 정리한 참고 자료다. 결정과 사유는 인사팀이 카드 속성에 적는다.\n\n| 대표 점수 | 가능 범위 | 기준 확인율 |\n| --- | --- | --- |\n| 56.7 | 56.7 ~ 56.7 | 100.0% |\n\n- 순위: 경력 5위 (트랙 경력)\n- 포트폴리오: 미제출\n- 이력서 원본: demo/D03/resume\n\n기준 확인율은 등급이 확정된 기준의 가중치 비중이다. 가능성이나 신뢰도를 뜻하지 않는다.\n\n## 01. 지원자 요약\n\n확정된 기준 가운데 등급이 높은 순으로, 그 기준의 첫 근거를 옮겼다.\n\n- C5 4 e (C5 현장 안착 · 협업 · F6)\n- C1 3 a (C1 직무 적합 · F1)\n- C3 3 c (C3 실행 · 개선 사이클 · F4)\n\n## 02. 기준별 평가\n\n등급: 1 키워드 나열 · 2 수행 · 3 수치 있는 성과 · 4 반복된 성과. 등급이 없는 기준은 상태를 본다.\n\n| 기준 | 등급 | 상태 | 소유자 |\n| --- | --- | --- | --- |\n| C1 직무 적합 | 3 | 확정 | Tech Lead |\n| C2 임팩트 근거 | 2 | 확정 | Tech Lead |\n| C3 실행 · 개선 사이클 | 3 | 확정 | Tech Lead |\n| C4 설계 · 검증 판단 | 2 | 확정 | Tech Lead |\n| C5 현장 안착 · 협업 | 4 | 확정 | HR Agent |\n\n## 03. 평가 근거\n\n### C1 직무 적합\n\n이유: 합성 근거 (데모)\n\n**F1** (이력서 · 프로젝트) C1 3 a\n> C1 3 a\n\n### C2 임팩트 근거\n\n이유: 합성 근거 (데모)\n\n**F2** (이력서 · 프로젝트) C2 3 b\n> C2 3 b\n\n**F3** (이력서 · 프로젝트) 이의 C2 사실 2 b\n> 이의 C2 사실 2 b\n\n### C3 실행 · 개선 사이클\n\n이유: 합성 근거 (데모)\n\n**F4** (이력서 · 프로젝트) C3 3 c\n> C3 3 c\n\n### C4 설계 · 검증 판단\n\n이유: 합성 근거 (데모)\n\n**F5** (이력서 · 프로젝트) C4 2 d\n> C4 2 d\n\n### C5 현장 안착 · 협업\n\n이유: 합성 근거 (데모)\n\n**F6** (이력서 · 프로젝트) C5 4 e\n> C5 4 e\n\n## 04. 평가자 간 합의 결과\n\n두 평가자의 점수를 평균하지 않는다. 기준의 소유자가 등급을 매기고, 다른 평가자는 근거를 단 이의만 낸다.\n\n| 기준 | 들어온 이의 | 마지막 회차 | 상태 |\n| --- | --- | --- | --- |\n| C1 직무 적합 | 없음 | 1 | 확정 |\n| C2 임팩트 근거 | 1건 | 2 | 확정 |\n| C3 실행 · 개선 사이클 | 없음 | 1 | 확정 |\n| C4 설계 · 검증 판단 | 없음 | 1 | 확정 |\n| C5 현장 안착 · 협업 | 없음 | 1 | 확정 |\n\n- **C2 에 들어온 이의** (사실 · 제안 등급 2 · 근거 F3): 합성 이의 (데모)\n\n## 05. Unknown 및 추가 확인 사항\n\nUnknown 과 검토 필요 기준은 대표 점수에 넣지 않았고 가능 범위에만 들어 있다.\n\n- Unknown 기준: 없음\n- 검토 필요 기준: 없음\n\n## 06. 면접 질문\n\n### 직무 인터뷰\n\n- 합성 면접 질문 (데모) (Unknown)\n\n### 문화 인터뷰\n\n- 없음\n\n## 07. 보상 참고\n\n가정 밴드에 견준 참고 정보다. 점수 · 순위 · 선별에 쓰지 않았다. 금액은 싣지 않는다.\n\n- 참고 레벨 L2 · 희망 기본급이 가정 밴드 안에 있다.\n\n## 08. 재현 정보\n\n- 배치 demo-sample · 지원자 ID D03\n- 선별 정책 판 fixture-0\n- 평가 정책 fixture-0 · 루브릭 fixture-0\n- 모델 demo-synthetic\n",
       "issues": []
     },
     {
@@ -173,7 +206,7 @@
       "rank": {
         "application_id": "D05",
         "scope": "경력",
-        "rank": 5,
+        "rank": 6,
         "value": 53.3,
         "low": 53.3,
         "high": 53.3
@@ -204,7 +237,7 @@
       "rank": {
         "application_id": "D04",
         "scope": "경력",
-        "rank": 6,
+        "rank": 7,
         "value": 33.3,
         "low": 33.3,
         "high": 33.3
@@ -268,6 +301,75 @@
         {
           "stage": "파싱",
           "detail": "Value error, 글자 추출 실패: 이력서 글자가 4자",
+          "retries": 0
+        }
+      ]
+    },
+    {
+      "application_id": "N01",
+      "name": "데모 지원자 자",
+      "track": "신입",
+      "portfolio_submitted": false,
+      "status": "excluded",
+      "rank": null,
+      "score": null,
+      "salary_status": "success",
+      "salary_level": "L2",
+      "supplement": "not_run",
+      "risks": 1,
+      "questions": 0,
+      "card_url": null,
+      "card_markdown": null,
+      "issues": [
+        {
+          "stage": "정책",
+          "detail": "신입 가중치가 없다",
+          "retries": 0
+        }
+      ]
+    },
+    {
+      "application_id": "N02",
+      "name": "데모 지원자 차",
+      "track": "신입",
+      "portfolio_submitted": false,
+      "status": "excluded",
+      "rank": null,
+      "score": null,
+      "salary_status": "success",
+      "salary_level": "L2",
+      "supplement": "not_run",
+      "risks": 1,
+      "questions": 0,
+      "card_url": null,
+      "card_markdown": null,
+      "issues": [
+        {
+          "stage": "정책",
+          "detail": "신입 가중치가 없다",
+          "retries": 0
+        }
+      ]
+    },
+    {
+      "application_id": "N03",
+      "name": "데모 지원자 카",
+      "track": "신입",
+      "portfolio_submitted": false,
+      "status": "excluded",
+      "rank": null,
+      "score": null,
+      "salary_status": "success",
+      "salary_level": "L2",
+      "supplement": "not_run",
+      "risks": 1,
+      "questions": 0,
+      "card_url": null,
+      "card_markdown": null,
+      "issues": [
+        {
+          "stage": "정책",
+          "detail": "신입 가중치가 없다",
           "retries": 0
         }
       ]
