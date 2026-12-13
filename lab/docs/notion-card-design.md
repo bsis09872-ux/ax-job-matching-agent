@@ -44,7 +44,7 @@ Salary MCP, Notion MCP 구현 완료. Streamable HTTP 통일. 자체 Python MCP 
 | `domain/state.py` | `Card(application, result, rank, questions, batch_id, selection_version)`. 순위에 든 결과만 받는다 |
 | `domain/ranking.py` | 대표 점수 순, 트랙별 또는 전체, 같은 점수는 같은 순위 |
 | `domain/selection.py` | ratio / count / hiring_multiplier, 경계 동점 포함. `SelectionResult.selected` · `excluded` |
-| `application/card.py` · `card.md.j2` | **카드 렌더러와 템플릿 (팀 저장소 반입 전 — 설계 · 로직 담당이 PR 로 올린다)**. `render_card(card) -> str`. 테스트 7건 |
+| `application/card.py` · `card.md.j2` | 카드 렌더러와 템플릿. `render_card(card) -> str`. 테스트 7건 (`backend/tests/unit/application/test_card.py`) |
 | `application/ports.py` | `NotionWorkspace` — 읽기 전용 |
 | `infrastructure/notion/` | `rest.py` (GET 전용, 429 / 502 / 503 / 504 재시도), `server.py` · `client.py` (도구 둘) |
 
@@ -305,8 +305,8 @@ class CardPublisher(Protocol):
 ```
 backend/src/job_matching/
   domain/                          # 고치지 않는다
-  application/card.py              # 설계 · 로직 담당 — render_card (반입 전)
-  application/card.md.j2           # 설계 · 로직 담당 — 카드 템플릿 (반입 전)
+  application/card.py              # 설계 · 로직 담당 — render_card
+  application/card.md.j2           # 설계 · 로직 담당 — 카드 템플릿
   application/ports.py             # CardPublisher 추가 (양쪽 리뷰)
   application/use_cases/publish_cards.py   # 해시 · 발행 순서 · 선별 맞추기
   infrastructure/notion/rest.py    # 쓰기 요청 추가
@@ -321,7 +321,7 @@ DEV 에서 합성 데이터로 볼 것: 스키마 적용과 재적용, 생성, �
 
 진행 순서:
 
-1. 설계 · 로직 담당 — 카드 렌더러 · 템플릿 · 테스트를 PR 로 올린다 (`cards` 주석은 PR #20 에 들어갔다).
+1. 설계 · 로직 담당 — 카드 렌더러 · 템플릿 · 테스트 (끝남. `cards` 주석은 PR #20 에 들어갔다).
 2. 그래프 · 연동 담당 — `CardPublisher` 포트 · MCP 도구 · REST 쓰기 · 블록 변환 · 스키마 초기화.
 3. 함께 — DEV 검증.
 
@@ -370,6 +370,6 @@ DEV 에서 합성 데이터로 볼 것: 스키마 적용과 재적용, 생성, �
 
 ## 10. 검증 범위
 
-- 확인한 것: 공개 main 의 관련 소스, 스키마 문서, 통합 설계와의 대조. 카드 렌더러는 팀 저장소 반입 전의 작업본에서 테스트 7건 (여덟 묶음의 순서 · 요약 규칙 · 사실이 한 번씩 인용되는지 · 판정 문구와 가산 표시가 없는지 · 보상은 조회 상태별 한 줄 · 질문이 없을 때 · 서류의 글이 표와 제목을 깨지 못하는지) 과 그 작업본의 전체 테스트 221건이 통과했다. 팀 main 의 계층 검사는 application 의 Jinja2 사용을 막지 않는다.
+- 확인한 것: 공개 main 의 관련 소스, 스키마 문서, 통합 설계와의 대조. 카드 렌더러는 테스트 7건 (여덟 묶음의 순서 · 요약 규칙 · 사실이 한 번씩 인용되는지 · 판정 문구와 가산 표시가 없는지 · 보상은 조회 상태별 한 줄 · 질문이 없을 때 · 서류의 글이 표와 제목을 깨지 못하는지) 이 통과한다. 팀 main 의 계층 검사는 application 의 Jinja2 사용을 막지 않는다.
 - 확인하지 않은 것: Notion 쓰기 권한, Markdown 을 그대로 받는지, 요청 한도의 정확한 값, View 자동화. 포트의 입력 · 반환 타입은 구현 PR 에서 굳힌다.
 - 이 문서를 쓰면서 팀 저장소의 코드와 Notion DB 는 바꾸지 않았다.

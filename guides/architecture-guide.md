@@ -21,6 +21,7 @@ ax-job-matching-agent/
 │   │   │                                              ranking.py, selection.py, salary_band.py)
 │   │   ├── application/
 │   │   │   ├── ports.py                         구현
+│   │   │   ├── card.py, card.md.j2              구현 (카드 렌더러와 템플릿)
 │   │   │   ├── deep_agent.py                    구현
 │   │   │   ├── graph/                           예정
 │   │   │   └── use_cases/                       구현 (policies.py), 나머지 예정
@@ -211,7 +212,7 @@ ax-job-matching-agent/
 | domain | 공유 상태 스키마, 점수·합의 판별·집계·순위·선별·보상 밴드 함수 | 사용 (호출 모양이 바뀌면 PR 본문으로 전달받는다) |
 | 정책 데이터 | Private Docs의 정책 파일, 루브릭, Langfuse 프롬프트 원문, 정책 모델과 함께 바뀌는 공개 fixture | 로더, 정책 검증 유스케이스 |
 | application/graph | 평가 노드(판단 규칙과 프롬프트 계약) | 그래프 뼈대, 서브그래프, 라우팅, Send, 재평가 연결, 체크포인트 |
-| application | 카드 렌더러·템플릿 (`card.py`, `card.md.j2` — 예정) | 포트, 유스케이스, Deep Agent 호출 노드 |
+| application | 카드 렌더러·템플릿 (`card.py`, `card.md.j2`) | 포트, 유스케이스, Deep Agent 호출 노드 |
 | infrastructure | — | Drive, Notion, 보상 참고 MCP, 파서, LLM, PostgreSQL, Langfuse, Deep Agents 어댑터 |
 | presentation | — | FastAPI, Jinja2 화면, API 스키마 |
 | 공동 | `application/ports.py` 변경은 양쪽 리뷰. `domain/state.py`는 설계 · 로직 담당이 쓰고 그래프 · 연동 담당이 따른다 — 호출 모양이 바뀌면 PR 본문에 전 → 후와 영향 범위를 적는다 | |
