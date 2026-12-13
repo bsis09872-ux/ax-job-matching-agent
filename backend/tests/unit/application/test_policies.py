@@ -2,7 +2,11 @@ from pathlib import Path
 
 import pytest
 
-from job_matching.application.use_cases.policies import load_policy
+from job_matching.application.use_cases.policies import (
+    POLICY_SHAPES,
+    load_policies,
+    load_policy,
+)
 from job_matching.domain.salary_band import SalaryBandPolicy
 from job_matching.infrastructure.private.policy_loader import FilePolicyProvider
 from job_matching.shared.errors import PolicyError
@@ -35,3 +39,20 @@ def test_mismatch_reports_location_and_type_but_never_values(tmp_path):
 def test_provider_errors_pass_through_unchanged():
     with pytest.raises(PolicyError, match="was not found"):
         load_policy(FilePolicyProvider(FIXTURES), "absent", SalaryBandPolicy)
+
+
+def test_load_policies_validates_every_policy_and_records_versions():
+    provider = FilePolicyProvider(FIXTURES)
+    bundle = load_policies(provider)
+    assert set(bundle.versions) == set(POLICY_SHAPES)
+    assert bundle.versions["fde-posting"] == provider.load("fde-posting").version
+    assert bundle.selection.version and bundle.evaluation.version
+
+
+def test_load_policies_fails_fast_on_a_missing_policy(tmp_path):
+    for name in ("fde-posting", "fde-evaluation-policy", "fde-selection-policy"):
+        (tmp_path / f"{name}.yaml").write_bytes(
+            (FIXTURES / f"{name}.yaml").read_bytes()
+        )
+    with pytest.raises(PolicyError, match="salary-band"):
+        load_policies(FilePolicyProvider(tmp_path))
