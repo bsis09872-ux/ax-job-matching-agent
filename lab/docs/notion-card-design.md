@@ -267,7 +267,9 @@ flowchart TD
 ```python
 class CardPublisher(Protocol):
     async def publish(self, request: CardPublishRequest) -> CardPublishResult: ...
-    async def reconcile_selection(self, request: SelectionSyncRequest) -> SelectionSyncResult: ...
+    async def reconcile_selection(
+        self, request: SelectionSyncRequest
+    ) -> SelectionSyncResult: ...
 ```
 
 - `publish` 의 입력: `Card`, 카드 Markdown, 본문 해시. 반환: 페이지 ID · 주소, 한 일 (created / updated / unchanged), 본문 해시.
