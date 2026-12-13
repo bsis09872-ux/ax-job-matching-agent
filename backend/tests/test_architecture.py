@@ -5,8 +5,9 @@ application/     ports, use cases, graph: no infrastructure, presentation, SDKs
 infrastructure/  adapters: may use application ports and domain, not graph or UI
 presentation/    may use application and domain, never infrastructure directly
 shared/          settings and errors only
-wiring, mcp_servers, checkpoints, drive_auth, demo  composition roots: no layer may import them
-(demo is the local synthetic batch; wiring must not import it either)
+wiring, mcp_servers, checkpoints, drive_auth, demo, evaluate  composition roots: no layer
+may import them (demo is the local synthetic batch, evaluate the real one; no production
+root may import demo)
 """
 
 import ast
@@ -54,6 +55,7 @@ RULES = {
             "checkpoints",
             "drive_auth",
             "demo",
+            "evaluate",
         )
     ),
     # The graph receives a checkpointer from wiring; it never opens one itself.
@@ -70,6 +72,7 @@ RULES = {
             "checkpoints",
             "drive_auth",
             "demo",
+            "evaluate",
         )
     ),
     "infrastructure": (
@@ -82,6 +85,7 @@ RULES = {
         f"{OWN}.checkpoints",
         f"{OWN}.drive_auth",
         f"{OWN}.demo",
+        f"{OWN}.evaluate",
     ),
     "presentation": (
         f"{OWN}.infrastructure",
@@ -90,6 +94,7 @@ RULES = {
         f"{OWN}.checkpoints",
         f"{OWN}.drive_auth",
         f"{OWN}.demo",
+        f"{OWN}.evaluate",
     ),
     "shared": tuple(
         f"{OWN}.{layer}"
@@ -103,6 +108,7 @@ RULES = {
             "checkpoints",
             "drive_auth",
             "demo",
+            "evaluate",
         )
     ),
 }
@@ -159,7 +165,13 @@ def test_rules_detect_a_violation():
 
 def test_production_wiring_never_uses_the_demo():
     """The synthetic stand-ins stay out of every production path."""
-    roots = ["wiring.py", "mcp_servers.py", "checkpoints.py", "drive_auth.py"]
+    roots = [
+        "wiring.py",
+        "mcp_servers.py",
+        "checkpoints.py",
+        "drive_auth.py",
+        "evaluate.py",
+    ]
     for name in roots:
         path = PACKAGE / name
         if path.exists():

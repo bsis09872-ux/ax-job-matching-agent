@@ -33,12 +33,7 @@ if TYPE_CHECKING:
     from langgraph.graph.state import CompiledStateGraph
     from starlette.types import ASGIApp
 
-    from job_matching.application.contracts import (
-        CardPublisher,
-        DocumentSource,
-        EvidenceExtractor,
-        PIIMasker,
-    )
+    from job_matching.application.contracts import CardPublisher, DocumentSource
     from job_matching.application.graph.runtime import GraphDeps, GraphSettings
     from job_matching.application.use_cases.policies import PolicyBundle
     from job_matching.infrastructure.drive.google_drive_mcp import Approver
@@ -274,12 +269,14 @@ def build_kordoc_parser(kordoc: KordocRuntimeSettings) -> "KordocParser":
 def build_model_collaborators(
     names: PromptNames, prompts: PromptProvider, model: "BaseChatModel"
 ) -> dict:
-    """GraphDeps fields served by the model: evaluators, reviewer, questions."""
+    """GraphDeps fields served by the model: extractor, evaluators, reviewer, questions."""
+    from job_matching.application.graph.extraction import FactExtractor
     from job_matching.application.graph.judges import Judge, Reviewer
     from job_matching.application.graph.questions import QuestionDrafter
 
     n = names.require()
     return {
+        "extractor": FactExtractor(n["extraction"], prompts, model),
         "evaluators": {
             "Tech Lead": Judge("Tech Lead", n["tech_lead"], prompts, model),
             "HR Agent": Judge("HR Agent", n["hr_agent"], prompts, model),
@@ -292,8 +289,6 @@ def build_model_collaborators(
 @asynccontextmanager
 async def open_evaluation_deps(
     *,
-    masker: "PIIMasker",
-    extractor: "EvidenceExtractor",
     publisher: "CardPublisher",
     salary: SalaryReference,
     prompts: PromptProvider,
@@ -303,14 +298,16 @@ async def open_evaluation_deps(
     api_fallback: bool,
     approver: "Approver | None" = None,
 ) -> AsyncIterator["GraphDeps"]:
-    """Production GraphDeps: Drive (MCP first), KorDoc, OpenAI judges, given salary.
+    """Production GraphDeps: Drive (MCP first) → KorDoc → rule-based masking →
+    model extraction, evaluators, reviewer and questions; salary as given.
 
-    masker, extractor and publisher have no agreed adapter yet, so the caller
-    passes them; nothing here falls back to a stand-in. The card publisher is
-    the caller's choice too, so a run cannot write to Notion by default.
-    Settings are checked before Drive or KorDoc is opened.
+    The card publisher is the caller's choice (a local folder until Notion
+    writes are approved), so a run never writes to Notion by default. Nothing
+    falls back to a demo stand-in. Settings are checked before Drive or KorDoc
+    is opened.
     """
     from job_matching.application.graph.runtime import GraphDeps
+    from job_matching.infrastructure.privacy.rule_masker import RuleBasedMasker
 
     model_fields = build_model_collaborators(names, prompts, build_chat_model(llm))
     parser = build_kordoc_parser(kordoc)
@@ -323,8 +320,7 @@ async def open_evaluation_deps(
         yield GraphDeps(
             documents=documents,
             parser=parser,
-            masker=masker,
-            extractor=extractor,
+            masker=RuleBasedMasker(),
             salary=salary,
             publisher=publisher,
             **model_fields,

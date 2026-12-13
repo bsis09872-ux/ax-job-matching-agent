@@ -236,7 +236,7 @@ LLM_ENV = {
 }
 PROMPT_ENV = {
     f"JOB_MATCHING_PROMPT_{k}": f"fake-{k.lower()}"
-    for k in ("TECH_LEAD", "HR_AGENT", "SCREENING", "CHAIR", "QUESTIONS")
+    for k in ("EXTRACTION", "TECH_LEAD", "HR_AGENT", "SCREENING", "CHAIR", "QUESTIONS")
 }
 
 
@@ -316,6 +316,7 @@ def test_model_collaborators_use_the_named_prompts(monkeypatch):
     assert hr._prompt_name == "fake-hr_agent"
     assert isinstance(fields["reviewer"], Reviewer)
     assert isinstance(fields["questions"], QuestionDrafter)
+    assert fields["extractor"]._prompt_name == "fake-extraction"
 
 
 def test_evaluation_deps_check_settings_before_opening_anything(monkeypatch, tmp_path):
@@ -330,8 +331,6 @@ def test_evaluation_deps_check_settings_before_opening_anything(monkeypatch, tmp
 
     async def scenario():
         async with wiring.open_evaluation_deps(
-            masker=object(),
-            extractor=object(),
             publisher=object(),
             salary=object(),
             prompts=object(),
@@ -372,12 +371,10 @@ def test_evaluation_deps_assemble_production_fields(monkeypatch, tmp_path):
     monkeypatch.setattr(wiring, "open_drive_document_source", drive)
     monkeypatch.setattr(KordocParser, "start", start)
     monkeypatch.setattr(KordocParser, "aclose", aclose)
-    masker, extractor, publisher, salary = object(), object(), object(), object()
+    publisher, salary = object(), object()
 
     async def scenario():
         async with wiring.open_evaluation_deps(
-            masker=masker,
-            extractor=extractor,
             publisher=publisher,
             salary=salary,
             prompts=object(),
@@ -393,10 +390,10 @@ def test_evaluation_deps_assemble_production_fields(monkeypatch, tmp_path):
     assert events == [("drive", True), "kordoc start", "run", "kordoc close"]
     assert deps.documents == "documents"
     assert isinstance(deps.parser, KordocParser)
-    assert (deps.masker, deps.extractor, deps.publisher, deps.salary) == (
-        masker,
-        extractor,
-        publisher,
-        salary,
-    )
+    from job_matching.application.graph.extraction import FactExtractor
+    from job_matching.infrastructure.privacy.rule_masker import RuleBasedMasker
+
+    assert isinstance(deps.masker, RuleBasedMasker)
+    assert isinstance(deps.extractor, FactExtractor)
+    assert (deps.publisher, deps.salary) == (publisher, salary)
     assert set(deps.evaluators) == {"Tech Lead", "HR Agent"}

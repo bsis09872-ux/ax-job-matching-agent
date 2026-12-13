@@ -234,7 +234,7 @@ def _blank_to_none(value: Any) -> Any:
 
 
 class LLMSettings(BaseSettings):
-    """The chat model behind the evaluators, the conflict reviewer and questions.
+    """The chat model behind extraction, the evaluators, the reviewer and questions.
 
     No model or effort default: the deployment names them (.env.example shows the
     agreed values). The API key is read from OPENAI_API_KEY and never echoed.
@@ -295,6 +295,7 @@ class PromptNames(BaseSettings):
 
     model_config = SettingsConfigDict(env_prefix="JOB_MATCHING_PROMPT_", extra="ignore")
 
+    extraction: str | None = None
     tech_lead: str | None = None
     hr_agent: str | None = None
     screening: str | None = None
@@ -302,7 +303,13 @@ class PromptNames(BaseSettings):
     questions: str | None = None
 
     @field_validator(
-        "tech_lead", "hr_agent", "screening", "chair", "questions", mode="before"
+        "extraction",
+        "tech_lead",
+        "hr_agent",
+        "screening",
+        "chair",
+        "questions",
+        mode="before",
     )
     @classmethod
     def _blank_is_unset(cls, value: Any) -> Any:
