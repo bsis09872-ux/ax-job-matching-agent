@@ -190,6 +190,10 @@ def build_applicant_graph(
     async def run_consensus(state: ApplicantGraphState, config) -> dict:
         out = await consensus_graph.ainvoke(state, config)
         update = {k: out[k] for k in _CONSENSUS_KEYS if k in out}
+        # Only Deep Agent exploration changes these; only then are they handed back.
+        for key in ("ledger", "explorations"):
+            if key in out and out[key] != state.get(key):
+                update[key] = out[key]
         for key in ("disagreements", "system_issues"):  # append-only: send the delta
             if new := out.get(key, [])[len(state.get(key, [])) :]:
                 update[key] = new

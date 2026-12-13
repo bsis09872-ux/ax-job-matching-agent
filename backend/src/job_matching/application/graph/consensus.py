@@ -11,8 +11,12 @@ SystemIssue("평가 출력") — never an Unknown. After a portfolio supplement 
 graph re-enters with ``focus`` set: evaluators re-grade only those criteria and
 the round count continues from where it stopped.
 
-The Deep Agent hook belongs in ``review`` for complex conflicts; its call
-conditions and budget are undecided, so it is not connected yet.
+Deep Agent exploration (graph/exploration.py) is connected only when
+``GraphDeps.exploration`` is set; by default the graph above is built as is.
+With it, ``review`` is split so exploration runs after the Screening/Chair
+notes and before the owners re-grade, each step checkpointed on its own:
+
+    detect ─▶ review ─▶ explore ─▶ reevaluate ─▶ detect …
 """
 
 from typing import Literal
@@ -41,6 +45,11 @@ KEYS: dict[Evaluator, Literal["tech_lead", "hr_agent"]] = {
     "Tech Lead": "tech_lead",
     "HR Agent": "hr_agent",
 }
+
+
+def batch_key(config) -> str | None:
+    """The batch an applicant belongs to: its checkpoint thread (None without one)."""
+    return ((config or {}).get("configurable") or {}).get("thread_id")
 
 
 def merge(
@@ -151,9 +160,10 @@ def build_consensus_graph(
             return END
         return "review" if targets(state) else "aggregate"
 
-    async def review(state: ApplicantGraphState) -> dict:
-        """Screening / Chair notes, then the owners re-grade the disputed criteria."""
-        disputed = targets(state)
+    async def notes(
+        state: ApplicantGraphState, disputed: list[Disagreement]
+    ) -> list[ConflictReview] | dict:
+        """Screening / Chair notes for the disputed criteria, or a system issue."""
         reviews: list[ConflictReview] = []
         for d in disputed:
             try:
@@ -175,7 +185,14 @@ def build_consensus_graph(
                     ]
                 }
             reviews.append(note)
+        return reviews
 
+    async def regrade(
+        state: ApplicantGraphState,
+        disputed: list[Disagreement],
+        reviews: list[ConflictReview],
+    ) -> dict:
+        """The owners re-grade the disputed criteria with the review notes."""
         round_ = state["consensus_round"] + 1
         update: dict = {"consensus_round": round_}
         owners = state["policy"].owners
@@ -197,6 +214,52 @@ def build_consensus_graph(
             update[KEYS[who]] = out
         return update
 
+    async def review(state: ApplicantGraphState) -> dict:
+        """Screening / Chair notes, then the owners re-grade the disputed criteria."""
+        disputed = targets(state)
+        reviews = await notes(state, disputed)
+        if isinstance(reviews, dict):
+            return reviews
+        return await regrade(state, disputed, reviews)
+
+    # ── only when Deep Agent exploration is connected ──
+
+    async def review_notes(state: ApplicantGraphState) -> dict:
+        reviews = await notes(state, targets(state))
+        if isinstance(reviews, dict):
+            return reviews
+        return {"conflict_reviews": reviews}
+
+    async def explore(state: ApplicantGraphState, config) -> dict:
+        """Explore after the notes, before the re-grade. Records every decision.
+
+        The explorer runs inside this node, so the node's config (tracing
+        callbacks and metadata) reaches it through LangChain's run context.
+        """
+        exploration = deps.exploration
+        quota = await exploration.quota(batch_key(config))
+        ledger, reviews, records = await exploration.explore(
+            state["application"].id,
+            state["consensus_round"],
+            state["ledger"],
+            targets(state),
+            state.get("conflict_reviews", []),
+            state.get("explorations", []),
+            quota,
+        )
+        update: dict = {"conflict_reviews": reviews}
+        if records:
+            update["explorations"] = [*state.get("explorations", []), *records]
+        if ledger is not state["ledger"]:
+            update["ledger"] = ledger
+        return update
+
+    async def reevaluate(state: ApplicantGraphState) -> dict:
+        return await regrade(state, targets(state), state.get("conflict_reviews", []))
+
+    def after_review(state: ApplicantGraphState) -> str:
+        return END if state.get("system_issues") else "explore"
+
     def aggregate(state: ApplicantGraphState) -> dict:
         return {
             "criteria": consensus.aggregate(
@@ -212,12 +275,22 @@ def build_consensus_graph(
     graph.add_node("tech_lead", evaluator_node("Tech Lead"))
     graph.add_node("hr_agent", evaluator_node("HR Agent"))
     graph.add_node("detect", detect)
-    graph.add_node("review", review)
+    if deps.exploration is None:
+        graph.add_node("review", review)
+    else:
+        graph.add_node("review", review_notes)
+        graph.add_node("explore", explore)
+        graph.add_node("reevaluate", reevaluate)
     graph.add_node("aggregate", aggregate)
     graph.add_edge(START, "tech_lead")
     graph.add_edge(START, "hr_agent")
     graph.add_edge(["tech_lead", "hr_agent"], "detect")
     graph.add_conditional_edges("detect", route, ["review", "aggregate", END])
-    graph.add_edge("review", "detect")
+    if deps.exploration is None:
+        graph.add_edge("review", "detect")
+    else:
+        graph.add_conditional_edges("review", after_review, ["explore", END])
+        graph.add_edge("explore", "reevaluate")
+        graph.add_edge("reevaluate", "detect")
     graph.add_edge("aggregate", END)
     return graph.compile()

@@ -1,7 +1,8 @@
 """Conditional Deep Agent evidence exploration (WBS 3.9): when to call, and what to keep.
 
-Prepared, not wired: the graph does not call this yet (see the architecture
-guide, Deep Agent section). The pieces are:
+The consensus subgraph calls this through ``graph/exploration.py`` when
+``GraphDeps.exploration`` is set (off by default; see the architecture guide,
+Deep Agent section). The pieces are:
 
 - ``ExplorationSettings``: call conditions, call limits, token budget and
   timeout. Every value is undecided policy, so no field has a default and the
@@ -156,7 +157,8 @@ class ExplorationQuota:
     so concurrent applicants never overrun a limit; afterwards the reservation
     is settled with the tokens the explorer reported. A call whose usage is
     unknown (error, timeout) keeps the whole reservation. A DISABLED answer is
-    refunded. Lives in memory: a resumed checkpoint starts a new quota.
+    refunded. Lives in memory (the lock cannot be checkpointed); the graph
+    seeds a resumed batch's quota from the exploration records in State.
     """
 
     settings: ExplorationSettings
