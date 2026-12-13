@@ -1,0 +1,19 @@
+{% macro connections(systems,state) %}
+{% for name,description in systems %}{% set fail=state=='error' and loop.last %}
+<div class="row line"><div><strong>{{ name }}</strong><div class="muted">{{ description }}</div></div>
+<span class="badge {{ 'red' if fail else 'green' if state!='empty' }}">{{ '연결 실패' if fail else '미연결' if state=='empty' else '연결됨' }}</span></div>
+{% endfor %}
+{% endmacro %}
+{% macro metric(label,value,href) %}
+<a class="tile" href="{{ href }}">
+<div class="row">{{ label }}<span aria-hidden="true">↗</span></div>
+<strong>{{ value }}</strong> 명
+</a>
+{% endmacro %}
+{% macro steps(current) %}
+<ol class="panel steps" aria-label="배치 단계">
+{% for label in ['대상 확인','평가 진행','결과 확인'] %}
+<li {% if loop.index==current %}aria-current="step"{% endif %} class="{{ 'reached' if loop.index<=current }}"><b>{{ '✓' if loop.index<current else loop.index }}</b>{{ label }}</li>
+{% endfor %}
+</ol>
+{% endmacro %}

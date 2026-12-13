@@ -1,0 +1,88 @@
+{% extends 'base.html' %}
+{% block content %}
+<section class="panel roster">
+{% if state=='error' %}<h2 role="alert">목록을 불러오지 못했어요</h2><a href="/people?state=loading">다시 시도 →</a>
+{% elif not people %}<h2>등록된 지원자가 없어요</h2><a href="/batch">배치 실행 →</a>
+{% else %}
+<div class="row"><h2>FDE</h2><span class="muted">{{ track or "신입 · 경력" }} · B-241</span></div>
+<div class="row filters">
+<div role="group" aria-label="평가 상태">
+{% for s in ['', '완료','평가 중','대기'] %}
+<button type="button" data-filter="{{ s }}">{{ s or '전체' }} <b>{{ people|selectattr('status','equalto',s)|list|length if s else people|length }}</b></button>
+{% endfor %}
+</div>
+<label class="only"><input type="checkbox" id="only"> 선별된 지원자만 보기 <b id="picked"></b></label>
+<span class="muted" id="count" role="status"></span>
+</div>
+<table><thead><tr><th>지원자</th><th>평가 상태</th><th>구분별 순위</th><th>대표 점수</th><th>선별</th></tr></thead>
+<tbody>{% for p in people %}
+<tr data-id="{{ p.id }}" data-rank="{{ p.track }} {{ p.position }}위" data-track-name="{{ p.track }}" data-position="{{ p.position }}" data-score="{{ p.score }}" data-status="{{ p.status }}">
+<td><a href="/people/{{ p.id }}{{ '?state=done' if state=='done' }}"><span class="initial" aria-hidden="true">{{ p.name[0] }}</span><span>{{ p.name }} <small>{{ p.track }} · A-{{ '%03d'|format(p.id) }}</small></span></a></td>
+<td><span class="badge {{ 'green' if p.rank else 'waiting' if p.status=='대기' }}">{{ p.status }}</span></td>
+<td>{{ (p.track ~ ' ' ~ p.rank|string ~ '위') if p.rank else '—' }}</td>
+<td class="score">{{ p.score if p.rank else '—' }}</td><td class="pick">—</td>
+</tr>{% endfor %}</tbody></table>
+<div hidden id="no-results" class="center">조건에 맞는 지원자가 없습니다. <button type="button">검색 초기화</button></div>
+<script>
+const field=document.querySelector('.find input[type=search]');
+const buttons=[...document.querySelectorAll('[data-filter]')];
+const rows=document.querySelectorAll('tbody tr');
+const empty=document.querySelector('#no-results');
+const params=new URLSearchParams(location.search);
+const only=document.getElementById('only');
+only.checked=params.get('selected')==='1';
+only.onchange=update;
+let selected=buttons.find(b=>b.dataset.filter===params.get('status')) || buttons[0];
+field.value=params.get('q') || '';
+function update(){
+  const term=field.value.trim().toLowerCase();
+  const status=selected.dataset.filter;
+  buttons.forEach(b=>b.setAttribute('aria-pressed',b===selected));
+  for(const [key,value] of [['q',field.value],['status',status]]){
+    if(value) params.set(key,value); else params.delete(key);
+  }
+  if(only.checked) params.set('selected','1'); else params.delete('selected');
+  const suffix=params.size?'?'+params:'';
+  document.querySelectorAll('[data-track]').forEach(link=>{
+    const target=new URL('/people'+suffix,location.origin);
+    link.href=target;
+    keepTrack(link,link.dataset.track);
+  });
+  history.replaceState(null,'','/people'+suffix);
+  let count=0;
+  const run=JSON.parse(sessionStorage.getItem('ax.preview.B-241')||'null');
+  const groups=new Set([...rows].map(row=>row.dataset.trackName));
+  let picked=0;
+  for(const group of groups){
+    const entries=[...rows].filter(row=>row.dataset.trackName===group);
+    const pending=params.get('state')!=='done' && run?.target && !run.finished && (!run.track||run.track===group);
+    const ready=entries.filter(row=>row.dataset.status==='완료');
+    const cutoff=ready[Math.min(ready.length,targets[group])-1]?.dataset.position || 0;
+    for(const row of entries){
+      const pick=!pending && row.dataset.status==='완료' && +row.dataset.position<=+cutoff;
+      row.dataset.picked=pick?'1':'0';
+      const cell=row.querySelector('.pick');
+      cell.textContent=pick?'선별':pending?'집계 중':'—';
+      cell.classList.toggle('chosen',pick);
+      if(pick) picked++;
+    }
+  }
+  document.getElementById('picked').textContent=picked+'명';
+  for(const row of rows){
+    row.hidden=!!((only.checked && row.dataset.picked!=="1")||(status && row.dataset.status!==status)||!row.cells[0].textContent.toLowerCase().includes(term));
+    if(!row.hidden){
+      count++;
+      const link=row.querySelector('a');
+      link.href=link.pathname+suffix;
+    }
+  }
+  document.querySelector('#count').textContent=count+'명 표시';
+  empty.hidden=count>0;
+}
+buttons.forEach(b=>b.onclick=()=>{selected=b;update()});
+field.oninput=update;
+field.form.onsubmit=e=>{e.preventDefault();update()};
+empty.querySelector('button').onclick=()=>{field.value='';only.checked=false;selected=buttons[0];update();field.focus()};
+update();
+</script>
+{% endif %}</section>{% endblock %}
