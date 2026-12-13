@@ -53,10 +53,7 @@ def test_report_covers_every_screen_path():
         assert a.questions == 1
     for a in by_status["not_selected"]:
         assert a.rank and not a.card_markdown and not a.card_url
-    assert {i.stage for a in by_status["excluded"] for i in a.issues} == {
-        "정책",
-        "파싱",
-    }
+    assert {i.stage for a in by_status["excluded"] for i in a.issues} == {"파싱"}
     assert {a.salary_status for a in report.applicants} >= {
         "success",
         "failed",
@@ -65,8 +62,13 @@ def test_report_covers_every_screen_path():
     assert "ran" in {a.supplement for a in report.applicants}
     assert any(a.score and a.score.unknown for a in report.applicants)
     assert any(a.score and a.score.unresolved for a in report.applicants)
-    ranked = [a.rank.rank for a in report.applicants if a.rank]
-    assert ranked == sorted(ranked)  # ranked first, in rank order
+    ranked = [a for a in report.applicants if a.rank]
+    assert report.applicants[: len(ranked)] == ranked  # ranked applicants first
+    scopes = [a.rank.scope for a in ranked]
+    assert scopes == sorted(scopes, key=scopes.index)  # one block per scope
+    for scope in set(scopes):
+        ranks = [a.rank.rank for a in ranked if a.rank.scope == scope]
+        assert ranks == sorted(ranks)  # rank order within the scope
     assert report.counts.selected == sum(s.selected for s in report.selections)
 
 
@@ -148,51 +150,38 @@ def test_cli_run_without_id_picks_a_demo_id(capsys):
     assert json.loads(capsys.readouterr().out)["batch_id"].startswith("demo-")
 
 
-def test_fixture_policy_without_new_grad_weights_excludes_new_grads():
-    """The public fixture policy weighs only 경력, so 신입 ends with a 정책 issue."""
+def test_sample_scores_both_tracks_with_the_fixture_policy():
+    """The public fixture weighs 신입 and 경력: both tracks are ranked and selected."""
     report = BatchReport.model_validate(sample())
     new_grads = [a for a in report.applicants if a.track == "신입"]
     assert {a.application_id for a in new_grads} == {"D06", "N01", "N02", "N03"}
-    for a in new_grads:
-        assert a.status == "excluded"
-        assert [i.stage for i in a.issues] == ["정책"]
-    assert {(s.scope, s.n) for s in report.selections} >= {("신입", 0)}
+    assert all(a.rank and a.rank.scope == "신입" and not a.issues for a in new_grads)
+    scopes = {s.scope: s for s in report.selections}
+    assert set(scopes) == {"신입", "경력"}
+    assert scopes["신입"].selected and scopes["경력"].selected
 
 
-def policy_with_new_grad_weights(tmp_path: Path) -> Path:
-    """The fixture policy plus test-only 신입 weights (fake, differs from 경력)."""
-    import shutil
-
-    import yaml
-
-    folder = tmp_path / "policy"
-    shutil.copytree(FIXTURE_POLICIES_ABS, folder)
-    path = folder / "fde-evaluation-policy.yaml"
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    data["weights"]["신입"] = {"C1": 20, "C2": 20, "C3": 20, "C4": 20, "C5": 20}
-    path.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
-    return folder
-
-
-FIXTURE_POLICIES_ABS = wiring.resolve_from_root(FIXTURE_POLICIES)
-
-
-def test_each_track_is_scored_with_its_own_weights(tmp_path):
-    from job_matching.application.graph.batch import latest_results
-    from job_matching.domain.eval_weights import score_results
-
+def evaluate_demo(policy_dir: Path):
     async def scenario():
-        bundle = wiring.build_policy_bundle(policy_with_new_grad_weights(tmp_path))
+        bundle = wiring.build_policy_bundle(policy_dir)
         applications, files = demo_batch()
         graph = wiring.build_graph(demo_deps(files), DEMO_SETTINGS, InMemorySaver())
         return bundle, await start_batch(graph, bundle, "tracks", applications)
 
-    bundle, state = run(scenario())
+    return run(scenario())
+
+
+def test_each_track_is_scored_with_its_own_weights():
+    from job_matching.application.graph.batch import latest_results
+    from job_matching.domain.eval_weights import score_results
+
+    bundle, state = evaluate_demo(FIXTURE_POLICIES)
     weights = bundle.evaluation.weights
-    results = latest_results(state["results"])
-    for r in results:
-        if r.score is not None:
-            assert r.score == score_results(r.criteria, weights[r.track])
+    assert weights["신입"] != weights["경력"]
+    scored = [r for r in latest_results(state["results"]) if r.score is not None]
+    assert {r.track for r in scored} == {"신입", "경력"}
+    for r in scored:
+        assert r.score == score_results(r.criteria, weights[r.track])
     report = BatchReport.model_validate_json(
         build_batch_report(state, synthetic=True).model_dump_json()
     )
@@ -207,4 +196,26 @@ def test_each_track_is_scored_with_its_own_weights(tmp_path):
         assert not by_id[normal].score.unknown and not by_id[normal].score.unresolved
         assert by_id[unknown].score.unknown == ["C4"]
         assert by_id[review].score.unresolved == ["C3"]
-    assert {s.scope for s in report.selections if s.n} == {"신입", "경력"}
+
+
+def test_a_track_without_weights_ends_with_a_policy_issue(tmp_path):
+    """Test-only policy: the fixture with the 신입 weights removed."""
+    import shutil
+
+    import yaml
+
+    folder = tmp_path / "policy"
+    shutil.copytree(wiring.resolve_from_root(FIXTURE_POLICIES), folder)
+    path = folder / "fde-evaluation-policy.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    del data["weights"]["신입"]
+    path.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
+
+    _, state = evaluate_demo(folder)
+    report = build_batch_report(state, synthetic=True)
+    for a in report.applicants:
+        if a.track == "신입":
+            assert a.status == "excluded" and [i.stage for i in a.issues] == ["정책"]
+        else:
+            assert not any(i.stage == "정책" for i in a.issues)
+    assert {(s.scope, s.n) for s in report.selections} >= {("신입", 0)}

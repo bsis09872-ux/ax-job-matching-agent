@@ -2,16 +2,14 @@
 
 The set is chosen so one run shows every path the screens need: selected and
 not selected applicants, an Unknown filled by the portfolio, an Unknown left
-open (score range), a fact conflict
-resolved by review, a conflict left for a person ("검토 필요"), salary success / not applicable / failed, a track without
-weights (policy issue) and a résumé too short to read (parsing issue).
+open (score range), a fact conflict resolved by review, a conflict left for a
+person ("검토 필요"), salary success / not applicable / failed and a résumé too
+short to read (parsing issue).
 
-D01-D08 are mostly 경력; D09 adds a 경력 conflict the owner does not settle
-(criterion "검토 필요"). N01-N03 add 신입 counterparts of the three main
-outcomes: a normal evaluation (N01), an Unknown left open (N02) and an
-unresolved conflict that needs review (N03). Which tracks have weights depends on the evaluation policy in
-use: under a policy without 신입 weights the 신입 applicants (D06, N01-N03) end
-with a policy issue instead of a score.
+D01-D09 are mostly 경력 (D09: a conflict the owner does not settle). D06 and
+N01-N03 are 신입: a normal evaluation (N01), an Unknown left open (N02) and an
+unresolved conflict (N03). The public fixture policy weighs both tracks; under
+a policy without 신입 weights the 신입 applicants end with a policy issue.
 """
 
 from job_matching.demo.collaborators import DEMO_PHONE, SALARY_FAILS_AT_YEARS

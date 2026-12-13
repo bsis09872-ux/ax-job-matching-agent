@@ -34,7 +34,7 @@ uv run --locked python -m job_matching.demo schema                    # BatchRep
 | D03 | 평가자 간 이견 → 충돌 검토 |
 | D04 | 희망 총보상만 기재 → `salary_status: "not_applicable"` |
 | D05 | 보상 조회 실패 → `salary_status: "failed"` (순위·선별 영향 없음) |
-| D06 | 정책에 없는 트랙 → 제외(`정책` 이슈) |
+| D06 | 신입 (가중치 없는 정책이면 `정책` 이슈로 제외) |
 | D07 | 본문이 너무 짧음 → 제외(`파싱` 이슈) |
 | D08 | Unknown 기준이 남아 점수가 범위로 표시 |
 | D09 | 소유자가 이의를 받아들이지 않아 충돌이 남음 → 기준 `검토 필요`(`score.unresolved`) |
@@ -43,8 +43,8 @@ uv run --locked python -m job_matching.demo schema                    # BatchRep
 | N03 | 신입 `검토 필요` |
 
 D06·N01~N03은 신입 트랙이다. 평가 정책에 신입 가중치가 있어야 점수가 나고, 없으면 `정책` 이슈로 제외된다.
-공개 가짜 정책(`backend/tests/fixtures/policy`)에는 경력 가중치만 있어서, 고정 샘플에서는 신입 4명이 모두 제외로 나온다.
-비공개 정책 폴더를 `--policy-dir`로 주면 트랙마다 순위·선별이 나온다(결과는 커밋하지 않는다).
+공개 가짜 정책(`backend/tests/fixtures/policy`)에는 신입·경력 가중치가 모두 있어(#34) 고정 샘플에서 트랙마다 순위·선별이 나온다.
+비공개 정책 폴더를 `--policy-dir`로 줘도 된다(결과는 커밋하지 않는다).
 
 연락처는 대역 마스킹으로 지워지고, 원문은 State·체크포인트·결과 JSON에 들어가지 않는다.
 
@@ -57,7 +57,7 @@ D06·N01~N03은 신입 트랙이다. 평가 정책에 신입 가중치가 있어
   - `applicants[]`: `status`(`selected`·`not_selected`·`excluded`), `rank`, `score`, `salary_status`·`salary_level`(금액 없음),
     `supplement`, `risks`·`questions`(개수), `card_url`·`card_markdown`(선별 지원자만), `issues[]`
   - `batch_issues[]`
-- 정렬: 순위 있는 지원자가 순위 순으로 먼저, 그 뒤 순위 없는 지원자.
+- 정렬: 순위 있는 지원자가 먼저(트랙은 신입 → 경력 순, 트랙 안에서는 순위 순), 그 뒤 순위 없는 지원자.
 - 필드 구성은 UI와 합의 전 제안(`report_version: "1"`)이다. 바꾸면 버전을 올리고 샘플을 다시 만든다.
 
 ## 4. 실제 협력자로 바꾸기
