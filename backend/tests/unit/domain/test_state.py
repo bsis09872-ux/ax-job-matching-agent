@@ -23,6 +23,7 @@ from job_matching.domain.state import (
     Question,
     RankEntry,
     Risk,
+    SalaryCheck,
     Score,
     SelectionPolicy,
     SelectionResult,
@@ -358,6 +359,28 @@ def test_evaluation_result_is_traceable():
     with pytest.raises(ValidationError):  # 장부에 없는 근거 F9
         loose = CRITERIA_B["C2"].model_copy(update={"evidence_ids": ["F9"]})
         EvaluationResult(criteria={**CRITERIA_B, "C2": loose}, score=SCORE, **COMMON)
+
+
+def test_salary_status_matches_value():
+    """보상 참고 값은 조회에 성공했을 때만 있다. 조회 실패는 순위에서 빼지 않는다."""
+    check = SalaryCheck(level="L3", low=3000, high=4000, over_pct=0)
+
+    def result(**salary):
+        return EvaluationResult(criteria=CRITERIA_B, score=SCORE, **COMMON, **salary)
+
+    assert RESULT.salary_status == "pending" and RESULT.salary is None
+    assert result(salary=check, salary_status="success").salary == check
+    failed = result(salary_status="failed")
+    assert failed.rankable and not failed.issues
+    for bad in (
+        {"salary": check},  # 값은 있는데 상태가 pending
+        {"salary_status": "success"},  # 성공이라는데 값이 없다
+        {"salary": check, "salary_status": "not_applicable"},
+        {"salary": check, "salary_status": "failed"},
+        {"salary_status": "retry"},  # 없는 상태
+    ):
+        with pytest.raises(ValidationError):
+            result(**bad)
 
 
 # ── 선별 기록 · 카드 ────────────────────────────────────
