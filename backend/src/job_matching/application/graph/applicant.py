@@ -203,6 +203,13 @@ def build_applicant_graph(
         }
 
     def needs_supplement(state: ApplicantGraphState) -> bool:
+        """Unknown ∧ portfolio ∧ under max_supplements ∧ portfolio not read yet.
+
+        An application has one portfolio. Once it is in the ledger a second
+        pass would read the same document again: the ledger refuses it, the
+        pass would be recorded as failed and overwrite the first pass's record.
+        So max_supplements is an upper bound, and one portfolio means one pass.
+        """
         record = state["supplement"]
         return bool(
             not state.get("system_issues")
@@ -210,6 +217,7 @@ def build_applicant_graph(
             and record.submitted
             and not record.failed
             and record.ran < state["policy"].max_supplements
+            and not any(d.kind == "포트폴리오" for d in state["ledger"].documents)
         )
 
     async def supplement(state: ApplicantGraphState) -> dict:

@@ -126,6 +126,8 @@ ax-job-matching-agent/
 - 이미 체크포인트가 있는 thread는 다시 시작하지 않는다. 다른 입력은 새 batch_id를 쓴다.
 - 시작할 때 정책 내용 해시를 State(`policy_versions`)에 남기고, 다른 정책으로 재개하려 하면 거절한다.
 - `resume_batch`는 같은 thread를 입력 없이 이어 간다. 끝난 지원자·질문·카드는 다시 하지 않는다.
+- 한 thread에는 유스케이스(`start_batch`·`resume_batch`·`retry_publishing`·`refresh_salary`)가 한 번에 하나만 돈다. 실행 중인 thread에 다른 호출이 오면 `BatchBusy`로 거절한다. 이 보호는 프로세스 안에서만 유효하므로, 워커 프로세스를 여럿 띄우려면 DB 잠금이 필요하다(§7).
+- `retry_publishing`은 `select` 바로 다음으로 다시 들어간다. 질문이 없는 선별 지원자(질문 생성 실패)만 질문을 다시 만들고, 선별 카드를 모두 발행 서비스에 넘긴다(최신 카드는 그대로, 질문이 생긴 카드만 갱신). 재평가·재순위·재선별은 없다.
 - 체크포인트 직렬화는 허용 타입 목록(`application.graph.state.CHECKPOINT_TYPES`)만 되살린다(`wiring.build_checkpoint_serde`).
 
 **보상 참고 (Salary C안) — 그래프 연결**
@@ -135,12 +137,14 @@ ax-job-matching-agent/
   - `pending`: 실행 중에만 쓴다. 조회 전에 멈춘 지원자는 `finalize` 앞에서 `not_applicable`로 닫으므로 최종 결과에 남지 않는다.
 - 재시도 횟수·오류 유형·조회 입력은 application의 `SalaryRetry`(`salary_retry`, 배치는 `salary_retries`)에 둔다. 보상 결과를 따로 중복 저장하지 않는다.
 - 평가가 끝난 뒤 `refresh_salary`가 `failed`인 지원자만 다시 조회한다(제안, 아래 협의). 저장된 결과를 고치지 않고, `salary`·`salary_status`만 다른 새 결과를 `results`에 추가한다(append-only, 마지막 결과가 최신). 이전 결과, 점수·순위·선별, 정책 버전은 그대로이고 카드 자동 영역만 갱신한다.
+  - 순서: 체크포인트(새 결과·`salary_retries`·`card_revision`+1)를 먼저 저장하고, 카드는 그 State로 그래프의 발행 단계(`dispatch_cards`부터)가 만든다. 발행 중 중단되면 `resume_batch`, 발행 실패는 `retry_publishing`으로 복구하며, 조회를 다시 하지 않는다. 카드가 State보다 앞서는 일이 없다.
 - `results_version`은 보상 필드(`salary`, `salary_status`)를 빼고 계산하므로 재조회로 바뀌지 않는다. 카드 `content_hash`는 바뀐다.
 
 **카드 발행 (notion-card-design-v2 기준, 승인 전 미연결)**
 - 렌더링: `CardRenderer.render(Card) -> Markdown` (공통 렌더러는 설계 · 로직 담당). 지금은 `application/cards/interim.py`가 대신하고, wiring 한 곳에서만 바꾼다.
 - 발행 규칙은 application(`cards/publishing.py`)이 결정한다: 카드 키(batch_id + application.id), 자동 내용 해시·선별 버전 비교, 오래된 요청(revision) 차단, 재선별 제외 카드 보존·재포함, 생성 응답 유실 복구(카드 키 재조회), 부분 실패 재시도.
 - 발행 기록은 PostgreSQL(`infrastructure/publishing/postgres.py`, 환경 + 카드 키 UNIQUE, compare-and-set)에 둔다. 중복 페이지는 삭제하지 않고 오류로 보고한다.
+- 임대(lease)가 지나 다른 작업자가 기록을 넘겨받은 뒤에 원래 작업자의 Notion 쓰기가 늦게 끝나면, 원래 작업자는 결과를 기록하지 못하고 기록을 `failed`로 표시한다. 다음 발행이 자동 영역을 다시 써서 Notion과 기록을 맞춘다. Notion 호출 제한 시간은 임대 시간보다 짧게 둔다.
 - Notion 쓰기는 자체 MCP 서버의 카드 도구(`find_card`·`create_card`·`update_card`·`set_card_selection`)로 한다. 서버를 `card_writes=True`로 만들 때만 등록되고, wiring은 아직 켜지 않는다. HR 속성(HR 결정·사유)과 HR 메모 영역은 자동 갱신에서 쓰지 않는다.
 - DB 초기화: `check_card_schema`(dry-run, 읽기 전용) → 승인 → `apply_schema(confirm=True)`(누락 속성·선택지 추가만, 삭제·타입 변경 없음) → 재검사.
 
@@ -266,7 +270,7 @@ ax-job-matching-agent/
 - 정책 버전 규칙 — 정책 파일 안의 version, 로더가 내는 내용 해시, submodule SHA 가운데 무엇을 재현 기록에 남기는가
 - 노드별 재시도 횟수·백오프·재요청 횟수의 값(`GraphSettings`)과 사람 검토 경로를 API·카드에 보이는 방식
 - 임시 계약(`application/contracts.py`)의 최종 모양과 `ports.py` 이관
-- 포트폴리오 보충 뒤 회차가 `max_rounds`를 넘을 때의 해석, 정책 충돌·시스템 오류를 `detect(given=...)`로 넘길 앞 단계
+- 포트폴리오 보충 뒤 회차가 `max_rounds`를 넘을 때의 해석(지금: 회차를 다 쓴 뒤 보충하면 `max_rounds`+1 회차에 한 번 재평가하고 검토 없이 집계, 보충으로 생긴 충돌은 `검토 필요`. 포트폴리오는 하나라 `max_supplements`가 2 이상이어도 보충은 한 번), 정책 충돌·시스템 오류를 `detect(given=...)`로 넘길 앞 단계
 - 평가 뒤 독립 보상 재조회(`refresh_salary`) — §3 원칙의 "재시도는 지원자 그래프 안에서 끝내고, 저장된 평가 결과를 나중에 고치지 않는다"와의 관계. 제안: 저장된 결과는 고치지 않고 보상만 다른 새 결과를 추가(append-only)하며 `results_version`은 보상 필드를 뺀다
 - 순위에서 빠진 지원자(시스템 원인)의 사람 검토 경로 — 카드와 별도
 - 근거 추출 노드와 기준 연결(links) 태깅의 담당
@@ -282,5 +286,6 @@ ax-job-matching-agent/
 - 트랙 분류 기준 — 지금은 접수 때 들어온 값을 그대로 쓴다
 - 가능 점수 범위가 겹칠 때의 선별 처리, 검토 필요 기준을 범위에 넣는 방식
 - 체크포인트·발행 기록의 암호화와 보관 기간, `thread_id` 규칙 제안(§3)의 확정
+- 여러 워커 프로세스에서 같은 thread를 막는 DB 잠금(지금은 프로세스 안 `BatchBusy`만)
 
 이 항목들은 합의 전까지 코드로 확정하지 않는다.

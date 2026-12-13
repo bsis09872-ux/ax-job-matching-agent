@@ -14,6 +14,10 @@ retried. A Notion call is not atomic with the record, so:
 - a crash leaves a creating/updating record that may be taken over after
   ``lease``; a failed call marks the record failed and the next publish redoes
   the automatic part (it is rewritten whole, so a half-done update heals).
+- a worker whose lease was taken over may still finish its Notion write after
+  the new holder's. It then cannot record its result, so it marks the record
+  failed: the next publish rewrites the automatic part and Notion and the
+  record agree again. Keep the gateway timeout shorter than ``lease``.
 - duplicates found by key are reported, never deleted (the gateway raises).
 HR values are never sent: the gateway writes automatic content only.
 """
@@ -111,6 +115,28 @@ class CardPublishingService:
             raise CardBusy(f"{new.card_key} changed while publishing")
         return new
 
+    async def _finish(
+        self, working: PublishRecord, done: PublishRecord
+    ) -> PublishRecord:
+        """Record a finished Notion write, or flag the card if the lease was lost.
+
+        Losing the compare-and-set here means another worker took the record
+        over while this one was writing, so the page may now hold this worker's
+        content under the other's record. Marking it failed makes the next
+        publish (or reconcile) rewrite the page instead of trusting the record.
+        """
+        if await self._records.replace(working, done):
+            return done
+        current = await self._records.get(working.card_key)
+        if current is not None and current.status != "failed":
+            await self._records.replace(
+                current,
+                current.model_copy(
+                    update={"status": "failed", "updated_at": self._clock()}
+                ),
+            )
+        raise CardBusy(f"{working.card_key} was taken over while publishing")
+
     async def publish(self, request: CardPublishRequest) -> CardPublishResult:
         key, card = request.card_key, request.card
         current = await self._records.get(key)
@@ -171,7 +197,7 @@ class CardPublishingService:
                 ),
             )
             raise
-        done = await self._claim(
+        done = await self._finish(
             working,
             working.model_copy(
                 update={
@@ -239,7 +265,7 @@ class CardPublishingService:
                 raise
             # A failed earlier publish keeps "failed" so publish() redoes the body.
             status = "published" if record.status == "published" else "failed"
-            await self._claim(
+            await self._finish(
                 working,
                 working.model_copy(
                     update={

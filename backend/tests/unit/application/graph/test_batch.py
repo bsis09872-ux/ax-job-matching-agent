@@ -1,15 +1,16 @@
 """Batch graph and its use cases: fan-out, ranking, selection, cards, resume."""
 
+import asyncio
 import dataclasses
 import warnings
 
 import graph_support as s
 import pytest
 
-from job_matching.application.cards.interim import InterimCardRenderer
 from job_matching.application.graph.batch import build_batch_graph, results_version
 from job_matching.application.graph.runtime import Retry
 from job_matching.application.use_cases.batch import (
+    BatchBusy,
     BatchError,
     batch_thread_id,
     refresh_salary,
@@ -54,8 +55,6 @@ async def refresh(graph, w: s.World, retry: Retry):
         s.bundle(),
         "b1",
         salary=w.salary,
-        publisher=w.publisher(),
-        renderer=InterimCardRenderer(),
         retry=retry,
     )
 
@@ -287,3 +286,111 @@ async def test_results_version_changes_with_the_results():
     _, _, out = await start(w)
     results = out["results"]
     assert results_version(results) != results_version(results[:-1])
+
+
+# ── concurrency and recovery ────────────────────────────
+
+THREAD = {"configurable": {"thread_id": "batch:fixture-posting:b1"}}
+
+
+def slow_salary(w: s.World) -> None:
+    """Let the other coroutine run between the lookups."""
+    answer = w.salary.salary_band
+
+    async def salary_band(*args):
+        await asyncio.sleep(0)
+        return await answer(*args)
+
+    w.salary.salary_band = salary_band
+
+
+async def test_a_second_use_case_on_a_busy_thread_is_refused():
+    w = batch_world()
+    w.salary.fail = -1
+    graph, _, _ = await start(w)
+    w.salary.fail = 0
+    slow_salary(w)
+    first, second = await asyncio.gather(
+        refresh(graph, w, Retry(attempts=1)),
+        retry_publishing(graph, s.bundle(), "b1"),
+        return_exceptions=True,
+    )
+    assert first == {i: "success" for i in "ABD"}
+    assert isinstance(second, BatchBusy)
+    state = (await graph.aget_state(THREAD)).values
+    assert len(state["results"]) == 4 + 3  # one refreshed entry each, not two
+    assert state["salary_retries"]["A"].attempts == 3
+    # The guard is released afterwards.
+    assert await refresh(graph, w, Retry(attempts=1)) == {}
+
+
+async def test_two_starts_of_one_thread_run_the_batch_once():
+    w = batch_world()
+    graph = build_batch_graph(w.deps(), s.SETTINGS, checkpointer=s.memory_saver())
+    results = await asyncio.gather(
+        start_batch(graph, s.bundle(), "b1", APPS),
+        start_batch(graph, s.bundle(), "b1", APPS),
+        return_exceptions=True,
+    )
+    assert sum(isinstance(r, BatchBusy) for r in results) == 1
+    assert w.extractor.calls == 3  # A, B, D once (C is unreadable)
+
+
+async def test_salary_refresh_saves_the_lookup_before_publishing():
+    w = batch_world()
+    w.salary.fail = -1
+    graph, _, _ = await start(w)
+    w.salary.fail = 0
+    update = w.gateway.update
+
+    async def crash(*_args):
+        raise s.Crash
+
+    w.gateway.update = crash
+    with pytest.raises(s.Crash):
+        await refresh(graph, w, Retry(attempts=1))
+    snapshot = await graph.aget_state(THREAD)
+    latest = {r.application_id: r for r in snapshot.values["results"]}
+    assert {i: latest[i].salary_status for i in "ABD"} == dict.fromkeys(
+        "ABD", "success"
+    )  # the lookups survived the crash
+    assert snapshot.next  # publishing is still pending on the thread
+    assert "보상 참고 조회 실패" in w.gateway.by_app("A")["markdown"]
+
+    w.gateway.update = update
+    lookups = w.salary.calls
+    out = await resume_batch(graph, s.bundle(), "b1")
+    assert w.salary.calls == lookups  # nothing is looked up again
+    assert "보상 참고 조회 완료" in w.gateway.by_app("A")["markdown"]
+    assert out["card_revision"] == 2 and not out.get("system_issues")
+
+
+async def test_a_card_update_failing_in_refresh_is_redone_by_retry_publishing():
+    w = batch_world()
+    w.salary.fail = -1
+    graph, _, _ = await start(w)
+    w.salary.fail, w.gateway.fail = 0, {"D"}
+    await refresh(graph, w, Retry(attempts=1))
+    state = (await graph.aget_state(THREAD)).values
+    details = [i.detail for i in state["system_issues"]]
+    assert "D: 카드 발행 실패 (ConnectionError)" in details
+    assert "보상 참고 조회 실패" in w.gateway.by_app("D")["markdown"]
+
+    w.gateway.fail = set()
+    await retry_publishing(graph, s.bundle(), "b1")
+    assert "보상 참고 조회 완료" in w.gateway.by_app("D")["markdown"]
+
+
+async def test_retry_writes_only_the_missing_questions_and_updates_that_card():
+    w = batch_world()
+    w.questions.fail = {"D"}
+    graph, _, _ = await start(w)
+    assert w.gateway.by_app("D")["card"].questions == []
+    w.questions.fail = set()
+    calls = list(w.gateway.calls)
+    out = await retry_publishing(graph, s.bundle(), "b1")
+    assert out["questions"]["D"]
+    assert w.questions.calls["A"] == 1  # A's questions are not written again
+    assert w.gateway.by_app("D")["card"].questions == out["questions"]["D"]
+    assert w.gateway.calls[len(calls) :] == [("update", "D")]  # A unchanged
+    assert w.tech.calls == 3  # nothing re-evaluated

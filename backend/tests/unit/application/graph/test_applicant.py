@@ -9,12 +9,16 @@ from job_matching.application.graph.runtime import GraphSettings, Retry
 pytestmark = pytest.mark.asyncio
 
 
-async def run(world: s.World, app=None, settings=s.SETTINGS) -> dict:
+async def run(world: s.World, app=None, settings=s.SETTINGS, **policy) -> dict:
     b = s.bundle()
     app = app or s.application("A")
     graph = build_applicant_graph(world.deps(), settings)
     return await graph.ainvoke(
-        {"application": app, "posting": b.posting, "policy": b.evaluation}
+        {
+            "application": app,
+            "posting": b.posting,
+            "policy": b.evaluation.model_copy(update=policy),
+        }
     )
 
 
@@ -155,6 +159,49 @@ async def test_no_supplement_when_nothing_is_unknown():
     out = await run(w, s.application("A", portfolio=True))
     assert out["result"].supplement.ran == 0
     assert w.documents.calls["A-portfolio"] == 0
+
+
+async def test_one_portfolio_is_read_once_even_if_more_passes_are_allowed():
+    w = world_with(*NO_C3, portfolio=("C1 2 other",))
+    out = await run(w, s.application("A", portfolio=True), max_supplements=2)
+    record = out["result"].supplement
+    assert (record.ran, record.failed, record.unknown_after) == (1, False, ["C3"])
+    assert record.added_fact_ids  # the first pass's record is kept
+    assert w.documents.calls["A-portfolio"] == 1
+
+
+async def test_no_supplement_when_the_policy_allows_none():
+    w = world_with(*NO_C3, portfolio=("C3 3 portfolio",))
+    out = await run(w, s.application("A", portfolio=True), max_supplements=0)
+    assert out["result"].supplement.ran == 0
+    assert statuses(out)["C3"] == (None, "unknown")
+    assert w.documents.calls["A-portfolio"] == 0
+
+
+# The two tests below pin how rounds behave after a supplement; whether a
+# supplement may pass max_rounds is a domain question still open (guide §7).
+
+
+async def test_supplement_after_the_rounds_are_used_up_regrades_once_without_review():
+    w = world_with(*NO_C3, "이의 C2 사실 2 x", portfolio=("C3 3 portfolio",))
+    out = await run(w, s.application("A", portfolio=True))  # max_rounds is 2
+    assert statuses(out)["C3"] == (3, "확정")
+    assert [(r.round, r.focus) for r in w.tech.requests] == [
+        (1, []),
+        (2, ["C2"]),
+        (3, ["C3"]),
+    ]
+    assert out["consensus_round"] == 3  # one past max_rounds
+    assert w.reviewer.calls == 1  # no review after the limit
+
+
+async def test_conflict_found_after_the_supplement_is_left_for_review():
+    w = world_with(*NO_C3, portfolio=("C3 3 portfolio", "이의 C3 해석 2 x"))
+    out = await run(w, s.application("A", portfolio=True))
+    assert statuses(out)["C3"] == (None, "검토 필요")
+    assert out["consensus_round"] == 2
+    assert w.reviewer.calls == 0  # the limit leaves no round for a review
+    assert out["result"].score.unresolved == ["C3"]
 
 
 # ── intake and the ledger ───────────────────────────────

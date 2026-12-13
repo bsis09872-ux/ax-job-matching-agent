@@ -11,21 +11,21 @@ thread_id rules (proposal, architecture guide §3):
   refused.
 - Maintenance steps (publishing retry, salary refresh) write to the same thread
   and never re-evaluate, re-score, re-rank or re-select.
+- One use case at a time per thread: a second call on a busy thread is refused
+  with BatchBusy instead of interleaving checkpoint writes. The guard is per
+  process; running several worker processes needs a database lock (follow-up).
 """
 
 import asyncio
 import re
+from collections.abc import Awaitable, Callable
+from functools import wraps
+from inspect import signature
 from typing import Any
 
 from langgraph.graph.state import CompiledStateGraph
 
-from job_matching.application.cards.publishing import prepare_request
-from job_matching.application.contracts import CardPublisher, CardRenderer
-from job_matching.application.graph.batch import (
-    build_card,
-    latest_results,
-    selected_ids,
-)
+from job_matching.application.graph.batch import latest_results
 from job_matching.application.graph.runtime import Retry, RetryExhausted, call
 from job_matching.application.models.salary import SalaryRetry
 from job_matching.application.ports import SalaryReference
@@ -34,7 +34,6 @@ from job_matching.domain.state import (
     Application,
     EvaluationResult,
     SalaryStatus,
-    SystemIssue,
 )
 from job_matching.shared.errors import JobMatchingError
 
@@ -43,6 +42,40 @@ _ID = re.compile(r"[A-Za-z0-9._-]+")
 
 class BatchError(JobMatchingError):
     """The batch thread cannot be started or resumed as asked."""
+
+
+class BatchBusy(BatchError):
+    """Another use case is running on this batch thread; try again when it ends."""
+
+
+_running: set[str] = set()
+
+
+def _exclusive[**P, T](
+    fn: Callable[P, Awaitable[T]],
+) -> Callable[P, Awaitable[T]]:
+    """Run the use case only if no other one holds the same batch thread.
+
+    The check and the claim have no await between them, so on one event loop
+    they cannot interleave.
+    """
+
+    params = signature(fn)
+
+    @wraps(fn)
+    async def guarded(*args: P.args, **kwargs: P.kwargs) -> T:
+        bound = params.bind(*args, **kwargs).arguments
+        bundle, batch_id = bound["bundle"], bound["batch_id"]
+        thread_id = batch_thread_id(bundle.posting.id, batch_id)
+        if thread_id in _running:
+            raise BatchBusy(f"{thread_id} is busy with another run")
+        _running.add(thread_id)
+        try:
+            return await fn(*args, **kwargs)
+        finally:
+            _running.discard(thread_id)
+
+    return guarded
 
 
 def batch_thread_id(posting_id: str, batch_id: str) -> str:
@@ -61,6 +94,7 @@ def _config(thread_id: str, max_concurrency: int | None) -> dict[str, Any]:
     return config
 
 
+@_exclusive
 async def start_batch(
     graph: CompiledStateGraph,
     bundle: PolicyBundle,
@@ -95,6 +129,7 @@ async def _existing(graph: CompiledStateGraph, config: dict, bundle: PolicyBundl
     return snapshot
 
 
+@_exclusive
 async def resume_batch(
     graph: CompiledStateGraph,
     bundle: PolicyBundle,
@@ -110,30 +145,33 @@ async def resume_batch(
     return await graph.ainvoke(None, config)
 
 
+@_exclusive
 async def retry_publishing(
     graph: CompiledStateGraph, bundle: PolicyBundle, batch_id: str
 ) -> dict:
-    """Publish cards still missing for selected applicants (e.g. after 발행 issues).
+    """Redo what failed after ranking: missing question sets, then cards.
 
-    Re-enters the graph at dispatch_cards; the publishing service leaves cards
-    that are already up to date unchanged.
+    Re-enters the graph right after ``select``: questions are written only for
+    selected applicants that have none (a failed 질문 생성), then every selected
+    card goes to the publishing service, which leaves up-to-date cards
+    unchanged and updates the ones whose content changed (new questions).
+    Nothing is re-evaluated, re-ranked or re-selected.
     """
     config = _config(batch_thread_id(bundle.posting.id, batch_id), None)
     snapshot = await _existing(graph, config, bundle)
     if snapshot.next:
         raise BatchError("The batch is still running; resume it first")
-    await graph.aupdate_state(config, {}, as_node="questions")
+    await graph.aupdate_state(config, {}, as_node="select")
     return await graph.ainvoke(None, config)
 
 
+@_exclusive
 async def refresh_salary(
     graph: CompiledStateGraph,
     bundle: PolicyBundle,
     batch_id: str,
     *,
     salary: SalaryReference,
-    publisher: CardPublisher,
-    renderer: CardRenderer,
     retry: Retry,
     sleep=asyncio.sleep,
 ) -> dict[str, SalaryStatus]:
@@ -141,10 +179,15 @@ async def refresh_salary(
 
     The stored results are append-only: a success adds a new entry for that
     applicant equal to the latest one except ``salary`` and ``salary_status``
-    (validated by the domain model), then updates the automatic part of the
-    applicant's card. Earlier entries, scores, ranking, selection,
-    results_version and policy versions stay as they are, and HR entries on
-    cards are kept. Returns the new status of each retried applicant.
+    (validated by the domain model). Earlier entries, scores, ranking,
+    selection, results_version and policy versions stay as they are.
+
+    The checkpoint is written first; cards follow from it through the graph's
+    own publishing step with a new card revision (HR entries kept, up-to-date
+    cards unchanged). A crash or a Notion failure after the write therefore
+    loses no lookup: ``resume_batch`` or ``retry_publishing`` publishes from
+    the saved state, and a card never shows a reference the state lacks.
+    Returns the new status of each retried applicant.
     """
     config = _config(batch_thread_id(bundle.posting.id, batch_id), None)
     snapshot = await _existing(graph, config, bundle)
@@ -185,43 +228,16 @@ async def refresh_salary(
     if not changed:
         return changed
     update: dict[str, Any] = {"salary_retries": attempts_update}
-    if refreshed:
-        revision = state.get("card_revision", 0) + 1
-        merged = {
-            **state,
-            "results": [*state["results"], *refreshed],
-        }
-        selected = set(selected_ids(state.get("selections", [])))
-        cards: dict[str, str] = {}
-        issues: list[SystemIssue] = []
-        for result in refreshed:
-            app_id = result.application_id
-            if app_id not in selected:
-                continue
-            request = prepare_request(
-                build_card(merged, app_id),
-                renderer,
-                results_version=state["results_version"],
-                revision=revision,
-            )
-            try:
-                published, _ = await call(retry, sleep, publisher.publish, request)
-            except RetryExhausted as e:
-                issues.append(
-                    SystemIssue(
-                        stage="발행",
-                        detail=f"{app_id}: 보상 참고 카드 갱신 실패 ({e.error_type})",
-                        retries=e.attempts - 1,
-                    )
-                )
-                continue
-            if published.action != "stale":
-                cards[app_id] = published.page_url
-        update |= {"results": refreshed, "card_revision": revision}
-        if cards:
-            update["cards"] = cards
-        if issues:
-            update["system_issues"] = issues
-    # as_node="reconcile": the write follows the graph's last step, so nothing re-runs.
-    await graph.aupdate_state(config, update, as_node="reconcile")
+    if not refreshed:
+        # as_node="reconcile": the write follows the graph's last step, so nothing re-runs.
+        await graph.aupdate_state(config, update, as_node="reconcile")
+        return changed
+    update |= {
+        "results": refreshed,
+        "card_revision": state.get("card_revision", 0) + 1,
+    }
+    # as_node="questions": the next step is dispatch_cards, so the saved state is
+    # published by the graph; until then the thread shows that step as pending.
+    await graph.aupdate_state(config, update, as_node="questions")
+    await graph.ainvoke(None, config)
     return changed

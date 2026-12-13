@@ -278,3 +278,94 @@ async def test_card_shows_each_final_salary_status_without_amounts():
     assert texts["failed"].startswith("보상 참고 조회 실패")
     assert texts["not_applicable"].startswith("희망 기본급 또는 경력 연차")
     assert len(hashes) == 3  # a status change is a card change
+
+
+async def test_requests_of_one_revision_are_written_in_turn_never_together():
+    w, out = await finished_batch(apps="A")
+    first = request_for(w, out, "A", revision=2, selection_version="v2@x")
+    second = request_for(w, out, "A", revision=2, selection_version="v2@y")
+    update = w.gateway.update
+
+    async def slow_update(page_id, req):
+        await asyncio.sleep(0)
+        return await update(page_id, req)
+
+    w.gateway.update = slow_update
+    results = await asyncio.gather(
+        w.publisher().publish(first),
+        w.publisher().publish(second),
+        return_exceptions=True,
+    )
+    assert sum(isinstance(r, CardBusy) for r in results) == 1  # CAS lets one in
+    assert [c for c in w.gateway.calls if c[0] == "update"] == [("update", "A")]
+    # A tie is not stale: the retried step writes its content next.
+    assert (await w.publisher().publish(second)).action in {"updated", "unchanged"}
+    assert w.gateway.by_app("A")["selection_version"] == "v2@y"
+
+
+async def test_a_worker_whose_lease_was_taken_over_flags_the_card_for_a_rewrite():
+    w, out = await finished_batch(apps="A")
+    slow = request_for(w, out, "A", revision=2, selection_version="v2@slow")
+    new = request_for(w, out, "A", revision=2, selection_version="v2@new")
+    taker = CardPublishingService(
+        w.gateway, w.records, lease=timedelta(0), clock=s.clock
+    )
+    update = w.gateway.update
+    nested = []
+
+    async def late_update(page_id, req):
+        if not nested:  # the slow worker: the lease runs out mid-call
+            nested.append(None)
+            nested[0] = await taker.publish(new)
+        return await update(page_id, req)
+
+    w.gateway.update = late_update
+    with pytest.raises(CardBusy):
+        await w.publisher().publish(slow)
+    assert nested[0].action == "updated"
+    # The slow write landed last, so the page and the taker's record disagree.
+    assert w.gateway.by_app("A")["selection_version"] == "v2@slow"
+    assert (await w.records.get("b1:A")).status == "failed"
+
+    w.gateway.update = update
+    assert (await w.publisher().publish(new)).action == "updated"
+    assert w.gateway.by_app("A")["selection_version"] == "v2@new"
+    assert (await w.records.get("b1:A")).status == "published"
+
+
+async def test_an_old_request_cannot_overwrite_after_losing_the_claim():
+    w, out = await finished_batch(apps="A")
+    old = request_for(w, out, "A", revision=2, selection_version="v2@x")
+    newer = request_for(w, out, "A", revision=3, selection_version="v3@x")
+    record = await w.records.get("b1:A")
+    replace = w.records.replace
+
+    async def newer_wins_first(current, new_record):
+        # The newer request publishes between the old one's read and its claim.
+        if new_record.revision == 2 and current == record:
+            await w.publisher().publish(newer)
+        return await replace(current, new_record)
+
+    w.records.replace = newer_wins_first
+    with pytest.raises(CardBusy):
+        await w.publisher().publish(old)
+    w.records.replace = replace
+    assert (await w.publisher().publish(old)).action == "stale"  # on retry
+    assert w.gateway.by_app("A")["selection_version"] == "v3@x"
+
+
+async def test_hash_follows_what_the_card_shows():
+    w, out = await finished_batch(apps="A")
+    base = request_for(w, out, "A", revision=2)
+    markdown = base.markdown
+    page = w.gateway.by_app("A")["card"]
+    # Every automatic Notion property is read from the card; the body from markdown.
+    renamed = request_for(
+        w,
+        out,
+        "A",
+        revision=2,
+        application=page.application.model_copy(update={"name": "다른 이름"}),
+    )
+    assert renamed.content_hash != base.content_hash
+    assert renamed.markdown != markdown
