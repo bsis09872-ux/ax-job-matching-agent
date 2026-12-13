@@ -41,6 +41,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from job_matching import wiring
 from job_matching.application.cards.publishing import CardPublishingService
+from job_matching.application.contracts import CardPublisher
 from job_matching.application.graph.runtime import GraphDeps, GraphSettings, Retry
 from job_matching.application.use_cases.batch import (
     BatchError,
@@ -64,6 +65,7 @@ from job_matching.shared.config import (
     CheckpointSettings,
     KordocRuntimeSettings,
     LLMSettings,
+    NotionMCPSettings,
     PromptNames,
     SalaryMCPSettings,
     Settings,
@@ -79,7 +81,15 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("command", choices=("run", "resume", "show"))
     parser.add_argument("--batch-id")
     parser.add_argument("--applications", type=Path)
-    parser.add_argument("--cards-dir", type=Path)
+    parser.add_argument(
+        "--publisher",
+        choices=("local", "notion"),
+        default="local",
+        help="local: --cards-dir folder; notion: the Notion MCP server's card tools",
+    )
+    parser.add_argument(
+        "--cards-dir", type=Path, help="required with --publisher local"
+    )
     parser.add_argument("--io-retries", type=int)
     parser.add_argument("--llm-retries", type=int)
     parser.add_argument("--output-fix-attempts", type=int)
@@ -137,6 +147,16 @@ def graph_settings(args: argparse.Namespace, model_name: str) -> GraphSettings:
     )
 
 
+def build_publisher(args: argparse.Namespace) -> CardPublisher:
+    """Local folder by default; Notion only when asked for (server-side writes
+    stay off unless NOTION_MCP_CARD_WRITES=true, PROD also needs its own lock)."""
+    if args.publisher == "notion":
+        return wiring.build_card_publisher(NotionMCPSettings())
+    if args.cards_dir is None:
+        raise ConfigurationError("--cards-dir required with --publisher local")
+    return CardPublishingService(LocalFileCardGateway(args.cards_dir))
+
+
 class _NotForReading:
     """Collaborator for `show`: the graph is only read, so any call is a bug."""
 
@@ -172,15 +192,14 @@ async def _execute(args: argparse.Namespace) -> BatchReport | None:
             graph = wiring.build_graph(_reader_deps(), _show_settings(), saver)
             return await report_batch(graph, bundle, args.batch_id, synthetic=False)
 
-    if args.cards_dir is None:
-        raise ConfigurationError("--cards-dir required (cards stay in a local folder)")
     applications = (
         load_applications(args.applications) if args.command == "run" else None
     )
     llm = LLMSettings()
     model_name = llm.require()[1]
     settings_ = graph_settings(args, model_name)
-    publisher = CardPublishingService(LocalFileCardGateway(args.cards_dir))
+    publisher = build_publisher(args)
+    tracer = wiring.build_run_tracer(settings)
     async with (
         wiring.open_evaluation_deps(
             publisher=publisher,
@@ -195,9 +214,11 @@ async def _execute(args: argparse.Namespace) -> BatchReport | None:
     ):
         graph = wiring.build_graph(deps, settings_, saver)
         if args.command == "run":
-            state = await start_batch(graph, bundle, args.batch_id, applications)
+            state = await start_batch(
+                graph, bundle, args.batch_id, applications, tracer=tracer
+            )
         else:
-            state = await resume_batch(graph, bundle, args.batch_id)
+            state = await resume_batch(graph, bundle, args.batch_id, tracer=tracer)
     return build_batch_report(state, synthetic=False)
 
 

@@ -204,3 +204,15 @@ def test_env_file_does_not_override_the_process(dev_env, monkeypatch, tmp_path):
     notion = fake.FakeCardNotion()
     code = notion_schema.main(["--apply"], env_file=env, transport=notion.transport())
     assert code == notion_schema.REFUSED and notion.requests == []
+
+
+def test_prod_apply_reads_the_lock_from_notion_prod_writes_enabled(
+    dev_env, monkeypatch
+):
+    monkeypatch.setenv("NOTION_ENV", "prod")
+    monkeypatch.setenv("NOTION_PROD_TOKEN", fake.TOKEN)
+    monkeypatch.setenv("NOTION_PROD_DATABASE_ID", fake.DATABASE_ID)
+    for value, expected in (("", notion_schema.REFUSED), ("true", notion_schema.OK)):
+        monkeypatch.setenv("NOTION_PROD_WRITES_ENABLED", value)
+        notion = fake.FakeCardNotion()
+        assert run(notion, "--apply") == expected

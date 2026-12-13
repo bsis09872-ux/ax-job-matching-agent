@@ -1,5 +1,6 @@
 """Assemble adapters for the ports. The only module that knows every layer."""
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -12,6 +13,7 @@ from job_matching.application.ports import (
     PromptProvider,
     SalaryReference,
 )
+from job_matching.application.tracing import NO_TRACING, RunTracer
 from job_matching.infrastructure.deep_agents.null_explorer import NullEvidenceExplorer
 from job_matching.infrastructure.private.policy_loader import FilePolicyProvider
 from job_matching.shared.config import (
@@ -24,7 +26,7 @@ from job_matching.shared.config import (
     SalaryMCPSettings,
     Settings,
 )
-from job_matching.shared.errors import ConfigurationError
+from job_matching.shared.errors import ConfigurationError, PromptUnavailable
 
 if TYPE_CHECKING:
     from langchain_core.language_models import BaseChatModel
@@ -66,11 +68,51 @@ def build_evidence_explorer(settings: Settings) -> EvidenceExplorer:
 
 def build_prompt_provider(settings: Settings) -> PromptProvider:
     # Imported lazily so offline tooling never constructs a network client.
-    from langfuse import Langfuse
-
     from job_matching.infrastructure.langfuse.prompts import LangfusePromptProvider
 
-    return LangfusePromptProvider(Langfuse(), settings.prompt_label)
+    return LangfusePromptProvider(_langfuse_client(settings), settings.prompt_label)
+
+
+def _langfuse_client(settings: Settings):
+    """Every Langfuse client of the process, built with the privacy hooks.
+
+    The SDK shares resources per public key and the first client decides them,
+    so prompts and tracing must both come from here.
+    """
+    from job_matching.infrastructure.langfuse.client import private_langfuse_client
+
+    return private_langfuse_client(tracing=settings.tracing_enabled)
+
+
+def build_run_tracer(settings: Settings) -> RunTracer:
+    """Langfuse run tracing when JOB_MATCHING_TRACING_ENABLED is true, else none.
+
+    Building sends nothing. Missing credentials, media upload left on
+    (LANGFUSE_MEDIA_UPLOAD_ENABLED must be false) or a client built without the
+    privacy hooks stop start-up instead of tracing unguarded.
+    """
+    if not settings.tracing_enabled:
+        return NO_TRACING
+    from job_matching.infrastructure.langfuse.client import langfuse_run_tracer
+
+    return langfuse_run_tracer(_langfuse_client(settings))
+
+
+async def require_prompts(names: PromptNames, prompts: PromptProvider) -> None:
+    """Fetch every managed prompt once before any document is opened.
+
+    A prompt that is not registered (the extraction prompt is still being
+    written) stops the run with the variable that names it, instead of each
+    applicant ending with a system issue. Nothing is created or registered.
+    """
+    for field, name in names.require().items():
+        try:
+            await asyncio.to_thread(prompts.get, name)
+        except PromptUnavailable:
+            raise PromptUnavailable(
+                f"JOB_MATCHING_PROMPT_{field.upper()}: prompt not available "
+                "for the configured label (register it in Langfuse first)"
+            ) from None
 
 
 def build_salary_reference(salary: SalaryMCPSettings) -> SalaryReference:
@@ -125,10 +167,31 @@ def build_notion_mcp_app(
             "NOTION_MCP_AUTH_TOKEN must differ from the Notion integration token"
         )
     return http_app(
-        create_server(target.token.get_secret_value(), target.database_id),
+        create_server(
+            target.token.get_secret_value(),
+            target.database_id,
+            card_writes=notion_mcp.card_writes,
+            environment=target.environment,
+            prod_writes_enabled=notion.prod_writes_enabled,
+        ),
         token=token,
         host=notion_mcp.host,
         allowed_hosts=notion_mcp.host_allowlist(),
+    )
+
+
+def build_card_publisher(notion_mcp: NotionMCPSettings) -> "CardPublisher":
+    """CardPublisher on the Notion MCP server's card tools. No request on build.
+
+    The client knows only the MCP URL and its bearer token; the Notion token,
+    database, environment, PROD lock and schema check stay in the server, which
+    registers the write tools only with NOTION_MCP_CARD_WRITES=true.
+    """
+    from job_matching.application.cards.publishing import CardPublishingService
+    from job_matching.infrastructure.notion.card_gateway import NotionMCPCardGateway
+
+    return CardPublishingService(
+        NotionMCPCardGateway(notion_mcp.require_url(), notion_mcp.require_token())
     )
 
 
@@ -309,6 +372,7 @@ async def open_evaluation_deps(
     from job_matching.application.graph.runtime import GraphDeps
     from job_matching.infrastructure.privacy.rule_masker import RuleBasedMasker
 
+    await require_prompts(names, prompts)
     model_fields = build_model_collaborators(names, prompts, build_chat_model(llm))
     parser = build_kordoc_parser(kordoc)
     async with (

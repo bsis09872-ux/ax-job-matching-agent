@@ -39,7 +39,7 @@ ax-job-matching-agent/
 │   │   │   │                                          card_gateway.py — 카드 쓰기, 승인 전 미연결)
 │   │   │   ├── checkpoint/postgres.py           구현 (LangGraph PostgreSQL checkpointer)
 │   │   │   ├── private/policy_loader.py         구현
-│   │   │   ├── langfuse/                        구현 (prompts.py, client.py · tracing.py — 메타데이터만 보내는 실행 추적, wiring 미연결)
+│   │   │   ├── langfuse/                        구현 (prompts.py, client.py · tracing.py — 메타데이터만 보내는 실행 추적, 기본 꺼짐)
 │   │   │   ├── deep_agents/                     구현 (null_explorer.py — 기본, explorer.py · sdk.py — Deep Agents 어댑터,
 │   │   │   │                                          wiring 미연결, 기본 비활성)
 │   │   │   ├── parsers/kordoc_parser.py         구현 (KorDoc PDF 파서 — 운영 조립에서 Markdown, OCR 끔)
@@ -85,7 +85,7 @@ ax-job-matching-agent/
 | checkpoints | 체크포인트 테이블 관리 명령(`setup`, `check`). `.env`를 `override=False`로 읽는다 | wiring, shared, infrastructure.checkpoint |
 | notion_schema | Notion 카드 DB 속성 비교 명령. 기본 dry-run(DEV·PROD), `--apply`는 DEV에서 빠진 속성·선택지를 추가하고 PROD는 쓰기 잠금으로 거부한다([Notion Schema Guide](notion-schema-guide.md)). `.env`를 `override=False`로 읽는다 | wiring, shared, infrastructure.notion |
 | drive_auth | Drive OAuth 인증·확인·연결 검증 명령(`login`, `check`, `verify`). `infrastructure/drive/google_drive.py`의 `authenticate`를 재사용하고 브라우저 동의와 터미널 승인 단계만 넘긴다 | wiring, infrastructure.drive, shared |
-| evaluate | 실제 평가 배치 명령(`run`, `resume`, `show`). `wiring.open_evaluation_deps`로 운영 협력자를 조립하고 카드는 로컬 폴더에 쓴다. 결과는 `synthetic: false`인 `BatchReport`다([Evaluation Run Guide](evaluation-run-guide.md)) | wiring, application, infrastructure.cards, shared |
+| evaluate | 실제 평가 배치 명령(`run`, `resume`, `show`). `wiring.open_evaluation_deps`로 운영 협력자를 조립하고 카드는 기본 로컬 폴더, `--publisher notion`이면 `wiring.build_card_publisher`로 Notion MCP 서버에 쓴다. 결과는 `synthetic: false`인 `BatchReport`다([Evaluation Run Guide](evaluation-run-guide.md)) | wiring, application, infrastructure.cards, shared |
 | demo | 합성 지원자와 결정론적 대역으로 실제 그래프·유스케이스를 돌리는 로컬 배치 명령(`run`, `resume`, `show`, `schema`). 결과는 `synthetic: true`인 `BatchReport` JSON이다 | wiring, application, domain, shared |
 
 의존 방향과 금지 import는 `backend/tests/test_architecture.py`가 검사한다. `wiring`, `mcp_servers`, `checkpoints`, `drive_auth`, `demo`, `evaluate`, `notion_schema`는 조립 계층이라 어느 계층도 import하지 않는다. 운영 조립 모듈(`wiring`, `mcp_servers`, `checkpoints`, `drive_auth`, `evaluate`, `notion_schema`)은 `demo`를 import하지 않는다.
@@ -135,7 +135,7 @@ ax-job-matching-agent/
 - 포트폴리오 보충 뒤에는 Unknown 기준만 합의에 다시 들어가고, 회차는 이어서 센다.
 - 재시도 횟수·백오프·재요청 횟수·모델 이름은 `GraphSettings`로 주입한다. 코드 기본값은 없다(값은 §7).
 - 정책은 `use_cases.policies.load_policies()`가 네 파일을 한 번에 검증한 `PolicyBundle`로 받는다.
-- 운영 조립: `wiring.open_evaluation_deps(...)`가 `GraphDeps`를 만든다. 문서 수집은 Drive(MCP 기본), 파서는 KorDoc(`build_kordoc_parser`), 마스킹은 `RuleBasedMasker`, 근거 추출(`application/evidence.FactExtractor`, #36)·평가자·충돌 검토·질문은 OpenAI 모델(`build_chat_model`)과 Langfuse 프롬프트다. 보상 참고와 카드 발행은 호출자가 넘긴다(`evaluate`는 로컬 폴더 카드 저장소를 쓴다 — Notion 쓰기 승인 전). 대역으로 대체하지 않는다. 설정은 Drive·KorDoc을 열기 전에 검사한다.
+- 운영 조립: `wiring.open_evaluation_deps(...)`가 `GraphDeps`를 만든다. 문서 수집은 Drive(MCP 기본), 파서는 KorDoc(`build_kordoc_parser`), 마스킹은 `RuleBasedMasker`, 근거 추출(`application/evidence.FactExtractor`, #36)·평가자·충돌 검토·질문은 OpenAI 모델(`build_chat_model`)과 Langfuse 프롬프트다. 보상 참고와 카드 발행은 호출자가 넘긴다(`evaluate`는 기본 로컬 폴더, `--publisher notion`은 승인 뒤). 여섯 프롬프트는 문서를 열기 전에 조회해 없으면 환경변수 이름과 함께 멈춘다(`wiring.require_prompts`). 대역으로 대체하지 않는다. 설정은 Drive·KorDoc을 열기 전에 검사한다.
   - 모델: `JOB_MATCHING_LLM_PROVIDER`(openai), `JOB_MATCHING_LLM_MODEL`, `JOB_MATCHING_LLM_REASONING_EFFORT`, `OPENAI_API_KEY`. 코드 기본값은 없고 `.env.example`에 합의값(gpt-6-luna, medium)을 둔다. SDK 재시도는 끄고 그래프의 `llm_retry`가 맡는다. 제공자 쪽 저장은 끈다(`store=False`).
   - 프롬프트 이름: `JOB_MATCHING_PROMPT_EXTRACTION`·`_TECH_LEAD`·`_HR_AGENT`·`_SCREENING`·`_CHAIR`·`_QUESTIONS`. 이름은 미정이라 기본값이 없다.
   - 마스킹 계약: `PIIMasker.mask(text, kind=, applicant_name=)` — 이름은 `Application`에만 있으므로 그래프가 넘긴다(제안, 계약 검토 대상).
@@ -167,7 +167,7 @@ ax-job-matching-agent/
 - 발행 규칙(`CardPublishingService`): 배치 ID + 지원서 ID로 먼저 찾고, 없으면 만들고, 본문 해시가 같고 현재 선별이면 그대로, 다르면 고친다. `reconcile`은 선별에서 빠진 카드의 "현재 선별"만 끄고 카드는 지우지 않는다. 버전·요청 순서는 따로 견주지 않고, PostgreSQL 발행 기록은 두지 않는다. `BatchState.cards`의 URL은 "있으면 새로 만들지 않는다"로 읽는다.
 - 생성 응답이 유실되면 다음 발행이 조회로 찾아 이어 쓴다. 생성·갱신은 해시를 비운 속성 → 본문 → 해시 포함 자동 속성 순서로 써서, 중간에 실패한 카드는 다음 발행에서 다시 쓴다. 같은 배치 ID + 지원서 ID 카드가 둘 이상이면 삭제하지 않고 오류로 보고한다.
 - 같은 배치를 동시에 재선별하는 경우는 범위 밖이다(한 thread 한 실행, 위 `BatchBusy`).
-- Notion 쓰기는 자체 MCP 서버의 카드 도구(`find_card`·`list_batch_cards`·`create_card`·`update_card`·`set_card_selection`)로 한다. 서버를 `card_writes=True`로 만들 때만 등록되고, wiring은 아직 켜지 않는다. HR 속성(HR 결정·사유)과 HR 메모 영역은 자동 갱신에서 쓰지 않는다.
+- Notion 쓰기는 자체 MCP 서버의 카드 도구(`find_card`·`list_batch_cards`·`create_card`·`update_card`·`set_card_selection`)로 한다. 서버를 `card_writes=True`로 만들 때만 등록된다(`NOTION_MCP_CARD_WRITES`, 기본 false). PROD는 `NOTION_PROD_WRITES_ENABLED`(기본 false)가 없으면 서버가 시작하지 않고, 스키마가 설계와 다르면 카드 도구가 쓰지 않는다. HR 속성(HR 결정·사유)과 HR 메모 영역은 자동 갱신에서 쓰지 않는다.
 - DB 초기화: `check_card_schema`(dry-run, 읽기 전용) → 승인 → `apply_schema(confirm=True)`(누락 속성·선택지 추가만, 삭제·타입 변경 없음) → 재검사. 명령은 `python -m job_matching.notion_schema`(기본 dry-run, `--apply`는 DEV)다. 타입은 자동으로 바꾸지 않는다(별도 마이그레이션). PROD 쓰기는 `prod_writes_enabled=True`를 조립 계층이 넘길 때만 열리고 기본은 잠김이다(`apply_schema`, `CardWriter`, `create_server(card_writes=True, environment=...)`). 카드 도구는 스키마에 빠진 속성이나 타입 불일치가 있으면 쓰지 않는다([Notion Schema Guide](notion-schema-guide.md)).
 
 ### Deep Agent 계약 — `application/deep_agent.py` (구현)
@@ -200,10 +200,10 @@ ax-job-matching-agent/
 | `EvidenceExplorer.explore(request) -> EvidenceFindings` | `NullEvidenceExplorer` / `infrastructure/deep_agents/explorer.DeepAgentEvidenceExplorer` | Null 구현(기본), 어댑터 구현 · wiring 미연결 |
 | `SalaryReference.salary_band(years, base_pay) -> SalaryCheck` | `infrastructure/salary_mcp/client.SalaryMCPClient` | 구현 |
 | `NotionWorkspace.check_connection() -> NotionStatus`, `.describe_target() -> dict[str, str]` | `infrastructure/notion/client.NotionMCPClient` | 구현 (읽기 전용) |
-| 카드 발행(`CardPublisher`) | `application/cards/publishing.CardPublishingService` + `infrastructure/notion/card_gateway.NotionMCPCardGateway` | 구현, wiring 미연결 (계약은 [Notion Card Design](../lab/docs/notion-card-design.md) §6. 지금은 임시 계약 `application/contracts.py`에 있고 `ports.py` 이관은 §7) |
+| 카드 발행(`CardPublisher`) | `application/cards/publishing.CardPublishingService` + `infrastructure/notion/card_gateway.NotionMCPCardGateway` | 구현, `wiring.build_card_publisher`로 연결(`evaluate --publisher notion`) (계약은 [Notion Card Design](../lab/docs/notion-card-design.md) §6. 지금은 임시 계약 `application/contracts.py`에 있고 `ports.py` 이관은 §7) |
 | 문서 수집(`DocumentSource.fetch(ref) -> bytes`, 임시 계약 `application/contracts.py`) | `infrastructure/drive/source.DriveDocumentSource` | 구현, wiring 미연결 (아래 Google Drive MCP) |
 | 문서 파서(`DocumentParser.parse(data, kind) -> str`, 임시 계약 `application/contracts.py`) | `infrastructure/parsers/kordoc_parser.KordocParser` | 구현, 운영 조립 연결 (Markdown·OCR 끔으로 합의, 제한 시간·워커 수 미결, [KorDoc Parser Guide](kordoc-parser-guide.md)) |
-| `RunTracer.run_config(run)`, `.flush()` (`application/tracing.py`) | `NoTracing`(기본) / `infrastructure/langfuse/tracing.LangfuseRunTracer` | 구현, wiring 미연결 (활성화 변수 미정) |
+| `RunTracer.run_config(run)`, `.flush()` (`application/tracing.py`) | `NoTracing`(기본) / `infrastructure/langfuse/tracing.LangfuseRunTracer` | 구현, `wiring.build_run_tracer`로 연결(`JOB_MATCHING_TRACING_ENABLED`, 기본 false) |
 | 체크포인트 (포트 없음, LangGraph `BaseCheckpointSaver`) | `InMemorySaver` / `infrastructure/checkpoint/postgres` (`AsyncPostgresSaver`) | 구현 (아래 체크포인트) |
 
 **정책 (Public/Private)**
