@@ -16,23 +16,33 @@ from job_matching.infrastructure.deep_agents.null_explorer import NullEvidenceEx
 from job_matching.infrastructure.private.policy_loader import FilePolicyProvider
 from job_matching.shared.config import (
     CheckpointSettings,
+    KordocRuntimeSettings,
+    LLMSettings,
     NotionMCPSettings,
     NotionSettings,
+    PromptNames,
     SalaryMCPSettings,
     Settings,
 )
 from job_matching.shared.errors import ConfigurationError
 
 if TYPE_CHECKING:
+    from langchain_core.language_models import BaseChatModel
     from langgraph.checkpoint.base import BaseCheckpointSaver
     from langgraph.checkpoint.serde.base import SerializerProtocol
     from langgraph.graph.state import CompiledStateGraph
     from starlette.types import ASGIApp
 
-    from job_matching.application.contracts import DocumentSource
+    from job_matching.application.contracts import (
+        CardPublisher,
+        DocumentSource,
+        EvidenceExtractor,
+        PIIMasker,
+    )
     from job_matching.application.graph.runtime import GraphDeps, GraphSettings
     from job_matching.application.use_cases.policies import PolicyBundle
     from job_matching.infrastructure.drive.google_drive_mcp import Approver
+    from job_matching.infrastructure.parsers.kordoc_parser import KordocParser
 
 # Repository root; Drive credentials are resolved under <root>/secrets.
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
@@ -222,4 +232,100 @@ async def open_drive_document_source(
         await mcp.discover()
         yield DriveDocumentSource(
             mcp, service, drive.folder_id, api_fallback=api_fallback
+        )
+
+
+def build_chat_model(llm: LLMSettings) -> "BaseChatModel":
+    """The chat model shared by the judges, the reviewer and the question drafter.
+
+    Builds the client only; no request is sent until the graph asks.
+    """
+    from job_matching.infrastructure.llm.openai_chat import build_openai_chat_model
+
+    _provider, model, effort, api_key = llm.require()  # provider: openai only
+    return build_openai_chat_model(
+        model=model,
+        reasoning_effort=effort,
+        api_key=api_key,
+        timeout_seconds=llm.timeout_seconds,
+    )
+
+
+def build_kordoc_parser(kordoc: KordocRuntimeSettings) -> "KordocParser":
+    """KorDoc DocumentParser: Markdown, OCR off unless the environment says otherwise."""
+    from job_matching.infrastructure.parsers.kordoc_parser import (
+        KordocParser,
+        KordocSettings,
+    )
+
+    node, cli, timeout = kordoc.require()
+    return KordocParser(
+        KordocSettings(
+            node=resolve_from_root(node),
+            cli=resolve_from_root(cli),
+            output=kordoc.output,
+            timeout_seconds=timeout,
+            max_workers=kordoc.max_workers,
+            ocr=kordoc.ocr,
+        )
+    )
+
+
+def build_model_collaborators(
+    names: PromptNames, prompts: PromptProvider, model: "BaseChatModel"
+) -> dict:
+    """GraphDeps fields served by the model: evaluators, reviewer, questions."""
+    from job_matching.application.graph.judges import Judge, Reviewer
+    from job_matching.application.graph.questions import QuestionDrafter
+
+    n = names.require()
+    return {
+        "evaluators": {
+            "Tech Lead": Judge("Tech Lead", n["tech_lead"], prompts, model),
+            "HR Agent": Judge("HR Agent", n["hr_agent"], prompts, model),
+        },
+        "reviewer": Reviewer(n["screening"], n["chair"], prompts, model),
+        "questions": QuestionDrafter(n["questions"], prompts, model),
+    }
+
+
+@asynccontextmanager
+async def open_evaluation_deps(
+    *,
+    masker: "PIIMasker",
+    extractor: "EvidenceExtractor",
+    publisher: "CardPublisher",
+    salary: SalaryReference,
+    prompts: PromptProvider,
+    llm: LLMSettings,
+    names: PromptNames,
+    kordoc: KordocRuntimeSettings,
+    api_fallback: bool,
+    approver: "Approver | None" = None,
+) -> AsyncIterator["GraphDeps"]:
+    """Production GraphDeps: Drive (MCP first), KorDoc, OpenAI judges, given salary.
+
+    masker, extractor and publisher have no agreed adapter yet, so the caller
+    passes them; nothing here falls back to a stand-in. The card publisher is
+    the caller's choice too, so a run cannot write to Notion by default.
+    Settings are checked before Drive or KorDoc is opened.
+    """
+    from job_matching.application.graph.runtime import GraphDeps
+
+    model_fields = build_model_collaborators(names, prompts, build_chat_model(llm))
+    parser = build_kordoc_parser(kordoc)
+    async with (
+        open_drive_document_source(
+            api_fallback=api_fallback, approver=approver
+        ) as documents,
+        parser,
+    ):
+        yield GraphDeps(
+            documents=documents,
+            parser=parser,
+            masker=masker,
+            extractor=extractor,
+            salary=salary,
+            publisher=publisher,
+            **model_fields,
         )

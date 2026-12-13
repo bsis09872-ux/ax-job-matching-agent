@@ -225,3 +225,126 @@ class CheckpointSettings(BaseSettings):
         if not url.startswith(("postgresql://", "postgres://")):
             raise ConfigurationError("DATABASE_URL must be a postgresql:// URL")
         return url
+
+
+def _blank_to_none(value: Any) -> Any:
+    if isinstance(value, str) and not value.strip():
+        return None
+    return value
+
+
+class LLMSettings(BaseSettings):
+    """The chat model behind the evaluators, the conflict reviewer and questions.
+
+    No model or effort default: the deployment names them (.env.example shows the
+    agreed values). The API key is read from OPENAI_API_KEY and never echoed.
+    """
+
+    model_config = SettingsConfigDict(extra="ignore")
+
+    provider: Literal["openai"] | None = Field(
+        default=None, validation_alias="JOB_MATCHING_LLM_PROVIDER"
+    )
+    model: str | None = Field(default=None, validation_alias="JOB_MATCHING_LLM_MODEL")
+    reasoning_effort: (
+        Literal["none", "low", "medium", "high", "xhigh", "max"] | None
+    ) = Field(default=None, validation_alias="JOB_MATCHING_LLM_REASONING_EFFORT")
+    # Per request. Unset: the SDK default. Retries belong to the graph (llm_retry).
+    timeout_seconds: float | None = Field(
+        default=None, gt=0, validation_alias="JOB_MATCHING_LLM_TIMEOUT_SECONDS"
+    )
+    api_key: SecretStr | None = Field(default=None, validation_alias="OPENAI_API_KEY")
+
+    @field_validator(
+        "provider",
+        "model",
+        "reasoning_effort",
+        "timeout_seconds",
+        "api_key",
+        mode="before",
+    )
+    @classmethod
+    def _blank_is_unset(cls, value: Any) -> Any:
+        return _blank_to_none(value)
+
+    def require(self) -> tuple[str, str, str, str]:
+        """(provider, model, reasoning effort, API key); names what is missing."""
+        missing = [
+            name
+            for name, value in [
+                ("JOB_MATCHING_LLM_PROVIDER", self.provider),
+                ("JOB_MATCHING_LLM_MODEL", self.model),
+                ("JOB_MATCHING_LLM_REASONING_EFFORT", self.reasoning_effort),
+                ("OPENAI_API_KEY", self.api_key),
+            ]
+            if value is None
+        ]
+        if missing:
+            raise ConfigurationError(f"{', '.join(missing)} not set")
+        return (
+            self.provider,
+            self.model,
+            self.reasoning_effort,
+            self.api_key.get_secret_value(),
+        )
+
+
+class PromptNames(BaseSettings):
+    """Langfuse prompt names per model call. Names are not agreed yet, so none has
+    a default (guides/langfuse-guide.md §3): JOB_MATCHING_PROMPT_* variables."""
+
+    model_config = SettingsConfigDict(env_prefix="JOB_MATCHING_PROMPT_", extra="ignore")
+
+    tech_lead: str | None = None
+    hr_agent: str | None = None
+    screening: str | None = None
+    chair: str | None = None
+    questions: str | None = None
+
+    @field_validator(
+        "tech_lead", "hr_agent", "screening", "chair", "questions", mode="before"
+    )
+    @classmethod
+    def _blank_is_unset(cls, value: Any) -> Any:
+        return _blank_to_none(value)
+
+    def require(self) -> dict[str, str]:
+        values = self.model_dump()
+        missing = [
+            f"JOB_MATCHING_PROMPT_{k.upper()}" for k, v in values.items() if not v
+        ]
+        if missing:
+            raise ConfigurationError(f"{', '.join(missing)} not set")
+        return values
+
+
+class KordocRuntimeSettings(BaseSettings):
+    """Where the KorDoc engine is and how to call it: JOB_MATCHING_KORDOC_*.
+
+    Agreed: Markdown output, OCR off. Paths and the per-document timeout have no
+    default; a run without them stops instead of guessing.
+    """
+
+    model_config = SettingsConfigDict(env_prefix="JOB_MATCHING_KORDOC_", extra="ignore")
+
+    node_path: Path | None = None
+    cli_path: Path | None = None
+    timeout_seconds: float | None = Field(default=None, gt=0)
+    output: Literal["markdown", "plain", "paged"] = "markdown"
+    ocr: Literal["off", "auto", "force"] = "off"
+    max_workers: int = Field(default=1, ge=1)
+
+    @field_validator("node_path", "cli_path", "timeout_seconds", mode="before")
+    @classmethod
+    def _blank_is_unset(cls, value: Any) -> Any:
+        return _blank_to_none(value)
+
+    def require(self) -> tuple[Path, Path, float]:
+        missing = [
+            f"JOB_MATCHING_KORDOC_{name.upper()}"
+            for name in ("node_path", "cli_path", "timeout_seconds")
+            if getattr(self, name) is None
+        ]
+        if missing:
+            raise ConfigurationError(f"{', '.join(missing)} not set")
+        return self.node_path, self.cli_path, self.timeout_seconds
