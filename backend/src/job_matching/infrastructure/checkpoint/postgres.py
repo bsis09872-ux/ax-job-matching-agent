@@ -16,6 +16,7 @@ from typing import Any
 
 import psycopg
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from langgraph.checkpoint.serde.base import SerializerProtocol
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
@@ -110,8 +111,13 @@ async def postgres_checkpointer(
     min_size: int = 1,
     max_size: int = 5,
     timeout: float = 10.0,
+    serde: SerializerProtocol | None = None,
 ) -> AsyncIterator[AsyncPostgresSaver]:
-    """Open a connection pool, check the tables, yield a saver, close the pool."""
+    """Open a connection pool, check the tables, yield a saver, close the pool.
+
+    ``serde`` limits which types a checkpoint may restore (wiring passes the
+    graph's allow-list); None keeps LangGraph's default serializer.
+    """
     _require_selector_loop()
     pool: AsyncConnectionPool[Any] = AsyncConnectionPool(
         conninfo,
@@ -137,6 +143,6 @@ async def postgres_checkpointer(
             raise CheckpointStoreError(
                 f"Checkpoint tables are {found}, expected v{status.latest}; {SETUP_HINT}"
             )
-        yield AsyncPostgresSaver(pool)
+        yield AsyncPostgresSaver(pool, serde=serde)
     finally:
         await pool.close()

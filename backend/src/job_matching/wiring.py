@@ -25,6 +25,7 @@ from job_matching.shared.errors import ConfigurationError
 
 if TYPE_CHECKING:
     from langgraph.checkpoint.base import BaseCheckpointSaver
+    from langgraph.checkpoint.serde.base import SerializerProtocol
     from starlette.types import ASGIApp
 
 # Repository root; Drive credentials are resolved under <root>/secrets.
@@ -120,6 +121,15 @@ def build_notion_mcp_app(
     )
 
 
+def build_checkpoint_serde() -> "SerializerProtocol":
+    """Serializer that restores only the State types the graph declares."""
+    from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
+
+    from job_matching.application.graph.state import CHECKPOINT_TYPES
+
+    return JsonPlusSerializer(allowed_msgpack_modules=CHECKPOINT_TYPES)
+
+
 @asynccontextmanager
 async def build_checkpointer(
     checkpoints: CheckpointSettings,
@@ -131,10 +141,11 @@ async def build_checkpointer(
     Settings are validated before any connection is attempted.
     """
     backend = checkpoints.require_backend()
+    serde = build_checkpoint_serde()
     if backend == "memory":
         from langgraph.checkpoint.memory import InMemorySaver
 
-        yield InMemorySaver()
+        yield InMemorySaver(serde=serde)
         return
 
     from job_matching.infrastructure.checkpoint.postgres import postgres_checkpointer
@@ -144,5 +155,6 @@ async def build_checkpointer(
         min_size=checkpoints.pool_min_size,
         max_size=checkpoints.pool_max_size,
         timeout=checkpoints.pool_timeout,
+        serde=serde,
     ) as saver:
         yield saver
