@@ -24,6 +24,7 @@ ax-job-matching-agent/
 │   │   │   ├── tracing.py                       구현 (RunTracer 포트, 기본 NoTracing)
 │   │   │   ├── card.py, card.md.j2              구현 (카드 렌더러와 템플릿)
 │   │   │   ├── deep_agent.py                    구현
+│   │   │   ├── evidence_exploration.py          구현 (Deep Agent 조건부 호출·재검증, 그래프 미연결 · 기본 비활성)
 │   │   │   ├── contracts.py                     임시 계약 (미합의 포트 — 합의되면 ports.py로)
 │   │   │   ├── models/salary.py                 구현 (보상 재조회 정보 SalaryRetry — 상태는 domain의 salary_status)
 │   │   │   ├── cards/                           구현 (models.py, publishing.py — 발행 규칙, 본문은 card.py)
@@ -190,6 +191,15 @@ ax-job-matching-agent/
   - 프롬프트는 `PromptProvider`로 받는다(이름은 생성자 인자, 원문은 Langfuse). 요청 값은 데이터(JSON)로 따로 넘긴다.
   - 협의 항목: 호출 조건·횟수, 예산 값과 그 정책 파일 위치, 허용 도구 목록, step 정의, 프롬프트 이름·변수, 문서 참조(`document_ref`) 형식과 `MaskedDocumentSource`의 포트 승격 여부.
 - 실행 시간·토큰·비용 추적은 `RunTracer`(`application/tracing.py`)로 기록한다. 유스케이스가 그래프 실행마다 tracer의 config(callbacks·metadata)를 붙이고 끝나면 flush한다. 기본은 `NoTracing`이고, Langfuse 어댑터는 입력·출력·오류 메시지를 보내지 않는다([Langfuse Guide](langfuse-guide.md) §8).
+
+### Deep Agent 조건부 호출 — `application/evidence_exploration.py` (구현, 그래프 · wiring 미연결 · 기본 비활성)
+
+- `decide(case, settings, used)`는 결정론적 함수다. 트리거 허용 → 대상 기준 → 근거 부족(연결된 사실 수 ≤ `max_linked_facts`) → 지원자별 호출 한도 → 배치 호출 한도 → 배치 토큰 예산 순서로 검사하고, 모두 통과할 때만 `explore`를 돌려준다. 트리거 후보는 사실 충돌·해석 충돌·정보 부족·unknown·검토 필요이며, 정책 충돌·시스템 오류는 `ROUTES`대로 사람 확인·재처리로 가므로 후보에서 뺐다.
+- `ExplorationSettings`는 `GraphSettings`처럼 기본값이 없다. 값은 모두 주입해야 하고, `ConditionalExplorer(explorer)`처럼 설정 없이 만들면 어떤 경우에도 탐색기를 부르지 않는다(`disabled`).
+- `ExplorationQuota`(배치당 하나)는 호출 전에 호출 1회와 `budget.max_tokens`를 예약하고, 끝나면 보고된 토큰으로 정산한다. 오류·시간 초과처럼 사용량을 모르면 예약분을 그대로 쓴 것으로 본다. `disabled` 응답은 환불한다. 메모리에만 있어 체크포인트에서 재개하면 새로 시작한다.
+- 반환 근거는 포트 구현을 믿지 않고 다시 검증한다: 요청이 이 지원자의 것인지, `usable_evidence` 통과(FOUND·예산 안·허용 문서), 이 지원자의 마스킹된 문서가 있는지, 인용이 원문에 글자 그대로 있는지. 하나라도 어긋나면 버리고 `rejected`로 센다. 남는 근거가 없으면 기준 상태는 그대로다. 탐색기의 note는 넘기지 않는다(고정 문구만).
+- 문서 참조 형식이 정해지기 전까지 `LedgerDocuments`는 근거 장부의 서류 종류(이력서·포트폴리오)를 참조로 쓴다.
+- **미결정** (값을 코드로 정하지 않는다): 호출 조건(허용 트리거, 근거 부족 기준 `max_linked_facts`), 대상 기준, 지원자별·배치별 호출 한도, 토큰·비용 예산(비용은 모델 단가가 정해져야 토큰에서 환산 가능), 호출 1회 시간 제한과 `ExplorationBudget` 값, 실패 처리(재시도 vs 사람 확인, `SystemIssue`로 올릴지), 모델 선택, 배치 한도가 찼을 때 병렬 지원자 사이 배분 순서, 검증된 근거를 `Fact`로 바꿀 때의 사실 종류(`kind`)·기준 연결(`links`) 지정.
 
 ## 4. 포트와 Public/Private 연결 — `application/ports.py` (구현)
 
