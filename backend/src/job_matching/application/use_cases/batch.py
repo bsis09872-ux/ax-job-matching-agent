@@ -29,6 +29,13 @@ from job_matching.application.graph.batch import latest_results
 from job_matching.application.graph.runtime import Retry, RetryExhausted, call
 from job_matching.application.models.salary import SalaryRetry
 from job_matching.application.ports import SalaryReference
+from job_matching.application.tracing import (
+    NO_TRACING,
+    RunTracer,
+    TraceRun,
+    UseCase,
+    with_tracing,
+)
 from job_matching.application.use_cases.policies import PolicyBundle
 from job_matching.domain.state import (
     Application,
@@ -94,6 +101,30 @@ def _config(thread_id: str, max_concurrency: int | None) -> dict[str, Any]:
     return config
 
 
+async def _invoke(
+    graph: CompiledStateGraph,
+    payload: dict | None,
+    config: dict[str, Any],
+    bundle: PolicyBundle,
+    batch_id: str,
+    use_case: UseCase,
+    tracer: RunTracer,
+) -> dict:
+    """Run the graph once with the tracer's config keys, then flush the tracer."""
+    run = TraceRun(
+        use_case=use_case,
+        posting_id=bundle.posting.id,
+        batch_id=batch_id,
+        thread_id=config["configurable"]["thread_id"],
+    )
+    try:
+        return await graph.ainvoke(
+            payload, with_tracing(config, tracer.run_config(run))
+        )
+    finally:
+        await asyncio.to_thread(tracer.flush)
+
+
 @_exclusive
 async def start_batch(
     graph: CompiledStateGraph,
@@ -102,12 +133,14 @@ async def start_batch(
     applications: list[Application],
     *,
     max_concurrency: int | None = None,
+    tracer: RunTracer = NO_TRACING,
 ) -> dict:
     thread_id = batch_thread_id(bundle.posting.id, batch_id)
     config = _config(thread_id, max_concurrency)
     if (await graph.aget_state(config)).values:
         raise BatchError(f"{thread_id} already exists; resume it or use a new batch_id")
-    return await graph.ainvoke(
+    return await _invoke(
+        graph,
         {
             "batch_id": batch_id,
             "posting": bundle.posting,
@@ -117,6 +150,10 @@ async def start_batch(
             "policy_versions": dict(bundle.versions),
         },
         config,
+        bundle,
+        batch_id,
+        "start_batch",
+        tracer,
     )
 
 
@@ -136,18 +173,23 @@ async def resume_batch(
     batch_id: str,
     *,
     max_concurrency: int | None = None,
+    tracer: RunTracer = NO_TRACING,
 ) -> dict:
     """Continue an interrupted run. A finished run is returned unchanged."""
     config = _config(batch_thread_id(bundle.posting.id, batch_id), max_concurrency)
     snapshot = await _existing(graph, config, bundle)
     if not snapshot.next:
         return snapshot.values
-    return await graph.ainvoke(None, config)
+    return await _invoke(graph, None, config, bundle, batch_id, "resume_batch", tracer)
 
 
 @_exclusive
 async def retry_publishing(
-    graph: CompiledStateGraph, bundle: PolicyBundle, batch_id: str
+    graph: CompiledStateGraph,
+    bundle: PolicyBundle,
+    batch_id: str,
+    *,
+    tracer: RunTracer = NO_TRACING,
 ) -> dict:
     """Redo what failed after ranking: missing question sets, then cards.
 
@@ -162,7 +204,9 @@ async def retry_publishing(
     if snapshot.next:
         raise BatchError("The batch is still running; resume it first")
     await graph.aupdate_state(config, {}, as_node="select")
-    return await graph.ainvoke(None, config)
+    return await _invoke(
+        graph, None, config, bundle, batch_id, "retry_publishing", tracer
+    )
 
 
 @_exclusive
@@ -174,6 +218,7 @@ async def refresh_salary(
     salary: SalaryReference,
     retry: Retry,
     sleep=asyncio.sleep,
+    tracer: RunTracer = NO_TRACING,
 ) -> dict[str, SalaryStatus]:
     """Retry failed salary lookups only (Salary C안).
 
@@ -236,5 +281,5 @@ async def refresh_salary(
     # as_node="questions": the next step is dispatch_cards, so the saved state is
     # published by the graph; until then the thread shows that step as pending.
     await graph.aupdate_state(config, update, as_node="questions")
-    await graph.ainvoke(None, config)
+    await _invoke(graph, None, config, bundle, batch_id, "refresh_salary", tracer)
     return changed
