@@ -175,7 +175,7 @@ ax-job-matching-agent/
 | `EvidenceExplorer.explore(request) -> EvidenceFindings` | `NullEvidenceExplorer` / Deep Agents 어댑터 | Null 구현, 어댑터 예정 |
 | `SalaryReference.salary_band(years, base_pay) -> SalaryCheck` | `infrastructure/salary_mcp/client.SalaryMCPClient` | 구현 |
 | `NotionWorkspace.check_connection() -> NotionStatus`, `.describe_target() -> dict[str, str]` | `infrastructure/notion/client.NotionMCPClient` | 구현 (읽기 전용) |
-| 카드 발행(`CardPublisher`) | — | 예정 (계약은 [Notion Card Design](../lab/docs/notion-card-design.md) §6) |
+| 카드 발행(`CardPublisher`) | `application/cards/publishing.CardPublishingService` + `infrastructure/notion/card_gateway.NotionMCPCardGateway` | 구현, wiring 미연결 (계약은 [Notion Card Design](../lab/docs/notion-card-design.md) §6. 지금은 임시 계약 `application/contracts.py`에 있고 `ports.py` 이관은 §7) |
 | 문서 수집·파서·tracing | — | 예정 (해당 기능 PR에서 포트 추가) |
 | 체크포인트 (포트 없음, LangGraph `BaseCheckpointSaver`) | `InMemorySaver` / `infrastructure/checkpoint/postgres` (`AsyncPostgresSaver`) | 구현 (아래 체크포인트) |
 
@@ -204,7 +204,7 @@ ax-job-matching-agent/
 - Bearer 인증은 로컬에서도 필수다. 토큰은 서버마다 따로 두고 32자 이상이어야 한다. 루프백이 아닌 바인드는 `ALLOWED_HOSTS`를 지정해야 하고(DNS rebinding 보호), 루프백이 아닌 URL은 https만 받는다.
 - 클라이언트는 허용 목록에 있는 도구만 쓰고, 입출력을 도구 스키마로 검증한다. 오류에는 제공자 메시지·입력값·토큰을 담지 않는다. 서버는 access log를 남기지 않는다.
 - Salary: 도구 `salary_band(years, base_pay)`는 `domain.salary_band`를 그대로 감싸 `SalaryCheck`를 돌려준다. 밴드는 시작할 때 검증한 `salary-band` 정책에서 온다. 점수·순위·선별에 쓰지 않는다.
-- Notion: 기본 도구는 `check_connection`, `describe_target`, `check_card_schema`이고 읽기 전용이다(`Notion-Version: 2025-09-03`, data source API). 카드 쓰기 도구는 §3 "카드 발행"을 따른다. 2025-09-03에는 Markdown 생성 API가 문서화되어 있지 않아(2026-03-11부터) Markdown을 블록 JSON으로 바꿔 보낸다.
+- Notion: 기본 도구는 `check_connection`, `describe_target`, `check_card_schema`이고 읽기 전용이다(`Notion-Version: 2025-09-03`, data source API). 카드 쓰기 도구는 §3 "카드 발행"을 따르고, 쓰기 요청은 `NotionWriteClient`(읽기 전용 `NotionRestClient`의 하위 클래스)에만 있다. 2025-09-03에는 Markdown 생성 API가 문서화되어 있지 않아(2026-03-11부터) Markdown을 블록 JSON으로 바꿔 보낸다.
   - `NOTION_ENV`가 dev/prod 쌍 하나를 고른다. 다른 쌍으로 대체하지 않는다.
   - Notion 토큰은 Notion MCP 서버 프로세스만 갖는다. `NOTION_MCP_AUTH_TOKEN`은 integration 토큰과 달라야 한다.
   - 대상 DB의 data source는 정확히 하나여야 한다. 카드 생성·수정은 [Notion Card Design](../lab/docs/notion-card-design.md)을 따라 구현했고 승인 전에는 연결하지 않는다.
