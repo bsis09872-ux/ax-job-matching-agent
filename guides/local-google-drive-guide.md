@@ -20,9 +20,15 @@
 
 ### 1.1 API 사용 설정
 
-- **API 및 서비스 → 라이브러리**에서 **Google Drive API**가 사용 설정돼 있는지 확인한다.
-- Drive MCP 엔드포인트(`drivemcp.googleapis.com`)도 같은 프로젝트에서 사용 설정돼 있어야 한다.
-  인증은 됐는데 호출이 `403`으로 거부되면, 오류에 나온 API를 이 화면에서 사용 설정한다.
+**API 및 서비스 → 라이브러리**에서 두 API를 모두 사용 설정한다. Drive MCP는 Drive API와 별개로 켜야 한다.
+
+| API | 서비스 이름 |
+|---|---|
+| Google Drive API | `drive.googleapis.com` |
+| Google Drive MCP API | `drivemcp.googleapis.com` |
+
+- 인증은 됐는데 호출이 `403`으로 거부되면 두 API가 모두 켜져 있는지 먼저 확인한다.
+- 참고: [Configure the Drive MCP server](https://developers.google.com/workspace/drive/api/guides/configure-mcp-server), [Using OAuth 2.0 to Access Google APIs](https://developers.google.com/identity/protocols/oauth2)
 
 ### 1.2 OAuth 동의 화면(Google 인증 플랫폼)
 
@@ -42,7 +48,7 @@
 - 데스크톱 앱 클라이언트는 리디렉션 URI를 따로 등록하지 않는다. 인증 명령이 이 PC의 빈 포트(`127.0.0.1`)로 응답을 받는다.
 - 클라이언트 JSON(`credentials.json`)은 관리자가 보관하고 팀원에게 **안전한 경로**로 직접 전달한다.
   메신저 채널, 이슈, PR, 커밋, 공유 드라이브의 공개 폴더에는 올리지 않는다.
-  최근 콘솔은 클라이언트 보안 비밀을 생성 직후에만 보여 주므로, 다시 내려받을 수 없을 수 있다. 처음 받은 파일을 보관해 둔다.
+  관리자는 받은 클라이언트 파일을 안전한 곳에 따로 보관해 둔다.
 - 팀원에게 프로젝트 IAM 역할은 필요 없다. 클라이언트 파일과 1.2의 등록만 있으면 인증할 수 있다.
 
 ### 1.4 Drive 폴더 공유
