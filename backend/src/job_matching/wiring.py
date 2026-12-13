@@ -1,5 +1,7 @@
 """Assemble adapters for the ports. The only module that knows every layer."""
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -13,6 +15,7 @@ from job_matching.application.ports import (
 from job_matching.infrastructure.deep_agents.null_explorer import NullEvidenceExplorer
 from job_matching.infrastructure.private.policy_loader import FilePolicyProvider
 from job_matching.shared.config import (
+    CheckpointSettings,
     NotionMCPSettings,
     NotionSettings,
     SalaryMCPSettings,
@@ -21,6 +24,7 @@ from job_matching.shared.config import (
 from job_matching.shared.errors import ConfigurationError
 
 if TYPE_CHECKING:
+    from langgraph.checkpoint.base import BaseCheckpointSaver
     from starlette.types import ASGIApp
 
 # Repository root; Drive credentials are resolved under <root>/secrets.
@@ -114,3 +118,31 @@ def build_notion_mcp_app(
         host=notion_mcp.host,
         allowed_hosts=notion_mcp.host_allowlist(),
     )
+
+
+@asynccontextmanager
+async def build_checkpointer(
+    checkpoints: CheckpointSettings,
+) -> AsyncIterator["BaseCheckpointSaver"]:
+    """Yield the checkpointer JOB_MATCHING_CHECKPOINTER names, for the app's lifetime.
+
+    There is no fallback: postgres without a usable DATABASE_URL, an unreachable
+    database or missing tables stop start-up instead of switching to memory.
+    Settings are validated before any connection is attempted.
+    """
+    backend = checkpoints.require_backend()
+    if backend == "memory":
+        from langgraph.checkpoint.memory import InMemorySaver
+
+        yield InMemorySaver()
+        return
+
+    from job_matching.infrastructure.checkpoint.postgres import postgres_checkpointer
+
+    async with postgres_checkpointer(
+        checkpoints.require_database_url(),
+        min_size=checkpoints.pool_min_size,
+        max_size=checkpoints.pool_max_size,
+        timeout=checkpoints.pool_timeout,
+    ) as saver:
+        yield saver

@@ -1,0 +1,28 @@
+services:
+  postgres:
+    image: postgres:17.12
+    container_name: ax-job-matching-postgres
+    restart: unless-stopped
+
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5435}:5432"
+
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Password required}
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB required}
+
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  pgdata:
+    name: ax-job-matching-pgdata
