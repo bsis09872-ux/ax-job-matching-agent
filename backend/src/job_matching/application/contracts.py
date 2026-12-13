@@ -10,7 +10,7 @@ Status (see guides/architecture-guide.md §7):
 - DocumentParser: KorDoc adapter (markdown, OCR off) in infrastructure/parsers.
 - PIIMasker: rule-based masker in infrastructure/privacy (WBS 4.5, 배서인); the
   applicant_name argument is proposed here so the name never reaches a model.
-- EvidenceExtractor: graph/extraction.FactExtractor (WBS 3.2, 배서인); prompt
+- EvidenceExtractor: application/evidence.FactExtractor (WBS 3.2, 배서인, #36); prompt
   variables proposed there.
 - EvaluatorAgent: evaluation nodes (WBS 3.3, 영민), request fields proposed here.
 - ConflictReviewer: Screening / Chair nodes (WBS 3.7, 영민), shape proposed here.

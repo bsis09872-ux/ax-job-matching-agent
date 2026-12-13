@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from job_matching import evaluate, wiring
-from job_matching.application.graph.extraction import ExtractionAnswer
+from job_matching.application.evidence import ExtractionAnswer
 from job_matching.application.graph.judges import Answer, HRAnswer
 from job_matching.application.graph.questions import Sheet
 from job_matching.application.ports import Prompt

@@ -131,7 +131,7 @@ ax-job-matching-agent/
 - 포트폴리오 보충 뒤에는 Unknown 기준만 합의에 다시 들어가고, 회차는 이어서 센다.
 - 재시도 횟수·백오프·재요청 횟수·모델 이름은 `GraphSettings`로 주입한다. 코드 기본값은 없다(값은 §7).
 - 정책은 `use_cases.policies.load_policies()`가 네 파일을 한 번에 검증한 `PolicyBundle`로 받는다.
-- 운영 조립: `wiring.open_evaluation_deps(...)`가 `GraphDeps`를 만든다. 문서 수집은 Drive(MCP 기본), 파서는 KorDoc(`build_kordoc_parser`), 마스킹은 `RuleBasedMasker`, 근거 추출(`graph/extraction.FactExtractor`)·평가자·충돌 검토·질문은 OpenAI 모델(`build_chat_model`)과 Langfuse 프롬프트다. 보상 참고와 카드 발행은 호출자가 넘긴다(`evaluate`는 로컬 폴더 카드 저장소를 쓴다 — Notion 쓰기 승인 전). 대역으로 대체하지 않는다. 설정은 Drive·KorDoc을 열기 전에 검사한다.
+- 운영 조립: `wiring.open_evaluation_deps(...)`가 `GraphDeps`를 만든다. 문서 수집은 Drive(MCP 기본), 파서는 KorDoc(`build_kordoc_parser`), 마스킹은 `RuleBasedMasker`, 근거 추출(`application/evidence.FactExtractor`, #36)·평가자·충돌 검토·질문은 OpenAI 모델(`build_chat_model`)과 Langfuse 프롬프트다. 보상 참고와 카드 발행은 호출자가 넘긴다(`evaluate`는 로컬 폴더 카드 저장소를 쓴다 — Notion 쓰기 승인 전). 대역으로 대체하지 않는다. 설정은 Drive·KorDoc을 열기 전에 검사한다.
   - 모델: `JOB_MATCHING_LLM_PROVIDER`(openai), `JOB_MATCHING_LLM_MODEL`, `JOB_MATCHING_LLM_REASONING_EFFORT`, `OPENAI_API_KEY`. 코드 기본값은 없고 `.env.example`에 합의값(gpt-6-luna, medium)을 둔다. SDK 재시도는 끄고 그래프의 `llm_retry`가 맡는다. 제공자 쪽 저장은 끈다(`store=False`).
   - 프롬프트 이름: `JOB_MATCHING_PROMPT_EXTRACTION`·`_TECH_LEAD`·`_HR_AGENT`·`_SCREENING`·`_CHAIR`·`_QUESTIONS`. 이름은 미정이라 기본값이 없다.
   - 마스킹 계약: `PIIMasker.mask(text, kind=, applicant_name=)` — 이름은 `Application`에만 있으므로 그래프가 넘긴다(제안, 계약 검토 대상).

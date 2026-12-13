@@ -390,7 +390,7 @@ def test_evaluation_deps_assemble_production_fields(monkeypatch, tmp_path):
     assert events == [("drive", True), "kordoc start", "run", "kordoc close"]
     assert deps.documents == "documents"
     assert isinstance(deps.parser, KordocParser)
-    from job_matching.application.graph.extraction import FactExtractor
+    from job_matching.application.evidence import FactExtractor
     from job_matching.infrastructure.privacy.rule_masker import RuleBasedMasker
 
     assert isinstance(deps.masker, RuleBasedMasker)

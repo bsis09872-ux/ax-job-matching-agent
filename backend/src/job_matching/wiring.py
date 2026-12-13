@@ -270,7 +270,7 @@ def build_model_collaborators(
     names: PromptNames, prompts: PromptProvider, model: "BaseChatModel"
 ) -> dict:
     """GraphDeps fields served by the model: extractor, evaluators, reviewer, questions."""
-    from job_matching.application.graph.extraction import FactExtractor
+    from job_matching.application.evidence import FactExtractor
     from job_matching.application.graph.judges import Judge, Reviewer
     from job_matching.application.graph.questions import QuestionDrafter
 

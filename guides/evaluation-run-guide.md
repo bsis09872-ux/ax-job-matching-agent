@@ -56,7 +56,7 @@ uv run --locked python -m job_matching.evaluate show --batch-id ID [--out <결�
 Drive → KorDoc(markdown) → 규칙 기반 마스킹 → 근거 추출(LLM) → 근거 장부 검증 → Tech Lead·HR Agent 평가 → 합의(Screening·Chair) → 점수 → (Unknown이면 포트폴리오 보충) → 보상 참고 → 순위·선별 → 질문 → 카드
 
 - **마스킹** (`infrastructure/privacy/rule_masker.py`): 지원자 이름(접수 파일의 이름, 글자 사이 공백 포함), 주민등록번호, 전화번호, 이메일, 이름표가 붙은 개인 항목(성별·나이·생년월일·주소·국적·병역·혼인·가족·종교 등)을 `[이름]`·`[연락처]`·`[가림]` 같은 표시로 바꾼다. 경력 날짜·회사·링크는 근거라 남긴다. 이름표 없이 쓴 다른 사람 이름이나 주소는 잡지 못한다(§7).
-- **근거 추출** (`application/graph/extraction.py`의 `FactExtractor`): 프롬프트 변수 `posting`, `criteria`, `document_kind`, `document`(마스킹된 글), `known_fact_ids`, `feedback`. 사실 ID(F번호)·서류 종류·희망 연봉이 가리키는 사실은 코드가 붙인다. 인용이 원문에 없으면 장부가 거절하고, 그 이유를 `feedback`으로 붙여 `--output-fix-attempts`만큼 다시 묻는다.
+- **근거 추출** (`application/evidence.py`의 `FactExtractor`, #36): 프롬프트 변수 `posting`, `criteria`, `document_kind`, `document`(마스킹된 글), `known_fact_ids`, `feedback`. 사실 ID(F번호)·서류 종류·희망 연봉이 가리키는 사실은 코드가 붙인다. 인용이 원문에 없으면 장부가 거절하고, 그 이유를 `feedback`으로 붙여 `--output-fix-attempts`만큼 다시 묻는다.
 - 평가자·충돌 검토·질문은 영민 님의 `Judge`·`Reviewer`·`QuestionDrafter`를 그대로 쓴다.
 
 ## 4. 7.1 · 7.5에 쓰는 법
