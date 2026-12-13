@@ -1,0 +1,287 @@
+"""Batch API over the real graph, use cases and memory checkpointer.
+
+Collaborators are the demo stand-ins (no external call). Runs go through the
+background task registry exactly as in the server; tests poll the status URL.
+"""
+
+import json
+import logging
+import time
+from pathlib import Path
+
+import api_support as s
+import pytest
+
+from job_matching.demo import demo_deps
+from job_matching.demo.applications import demo_batch
+from job_matching.presentation.api.app import create_app
+
+SAMPLE = Path(__file__).parents[2] / "fixtures" / "demo" / "batch-report.json"
+APPS, FILES = demo_batch()
+# A synthetic name and token that must never come back in a response or a log.
+SECRET_NAME, SECRET_TOKEN = "홍길동비밀", "sk-test-SECRET-TOKEN-0000"
+
+
+def body(batch_id: str | None = "b1", apps=APPS) -> dict:
+    out = {
+        "applications": [a.model_dump(exclude={"portfolio_submitted"}) for a in apps]
+    }
+    if batch_id:
+        out["batch_id"] = batch_id
+    return out
+
+
+def world(**gate):
+    documents = s.GatedDocuments(FILES, **gate)
+    opener = s.Opener(demo_deps(FILES, documents=documents), s.memory_saver())
+    return documents, opener
+
+
+# ── health, docs ─────────────────────────────────────────
+
+
+def test_health_and_docs():
+    _, opener = world()
+    with s.local_client(create_app(opener)) as c:
+        assert c.get("/health/live").json() == {"status": "ok"}
+        assert c.get("/health/ready").json() == {
+            "status": "ready",
+            "checkpointer": "ok",
+            "synthetic": True,
+        }
+        assert "swagger-ui" in c.get("/docs").text
+        paths = c.get("/openapi.json").json()["paths"]
+        assert set(paths) == {
+            "/health/live",
+            "/health/ready",
+            "/api/batches",
+            "/api/batches/{batch_id}",
+            "/api/batches/{batch_id}/report",
+            "/api/batches/{batch_id}/resume",
+        }
+
+
+def test_readiness_reports_a_broken_checkpointer_without_its_message():
+    class Broken(type(s.memory_saver())):
+        async def aget_tuple(self, config):
+            raise RuntimeError(f"connection to {SECRET_TOKEN} failed")
+
+    from job_matching import wiring
+
+    opener = s.Opener(demo_deps(FILES), Broken(serde=wiring.build_checkpoint_serde()))
+    with s.local_client(create_app(opener)) as c:
+        r = c.get("/health/ready")
+    assert r.status_code == 503
+    assert r.json() == {
+        "status": "not_ready",
+        "checkpointer": "unavailable",
+        "synthetic": True,
+    }
+    assert SECRET_TOKEN not in r.text
+
+
+# ── start → status → report ──────────────────────────────
+
+
+def test_start_returns_202_and_the_status_url_leads_to_the_report():
+    _, opener = world()
+    with s.local_client(create_app(opener)) as c:
+        r = c.post("/api/batches", json=body("demo-sample"))
+        assert r.status_code == 202
+        accepted = r.json()
+        assert accepted == {
+            "batch_id": "demo-sample",
+            "state": "running",
+            "status_url": "/api/batches/demo-sample",
+        }
+        assert r.headers["location"] == accepted["status_url"]
+
+        status = s.wait(c, "demo-sample")
+        assert status["state"] == "finished"
+        assert status["run"]["use_case"] == "start_batch"
+        assert status["run"]["state"] == "finished"
+        assert status["checkpoint"] == {
+            "exists": True,
+            "pending": [],
+            "same_policies": True,
+        }
+        # The API returns exactly what the demo CLI produces for the same batch.
+        sample = json.loads(SAMPLE.read_text(encoding="utf-8"))
+        assert status["report"] == sample
+        assert c.get("/api/batches/demo-sample/report").json() == sample
+
+
+def test_generated_batch_id_when_omitted():
+    _, opener = world()
+    with s.local_client(create_app(opener)) as c:
+        r = c.post("/api/batches", json=body(None))
+        assert r.status_code == 202
+        batch_id = r.json()["batch_id"]
+        assert batch_id.startswith("api-")
+        assert s.wait(c, batch_id)["state"] == "finished"
+
+
+def test_unknown_batch_is_404_everywhere():
+    _, opener = world()
+    with s.local_client(create_app(opener)) as c:
+        for r in (
+            c.get("/api/batches/nope"),
+            c.get("/api/batches/nope/report"),
+            c.post("/api/batches/nope/resume"),
+        ):
+            assert r.status_code == 404
+            assert r.json()["error"] == "batch_not_found"
+
+
+# ── one run per batch ────────────────────────────────────
+
+
+def test_concurrent_start_and_resume_on_a_running_batch_are_409():
+    documents, opener = world(hold={APPS[0].resume_ref})
+    with s.local_client(create_app(opener)) as c:
+        assert c.post("/api/batches", json=body()).status_code == 202
+        s.wait_for(documents.held.is_set)
+        again = c.post("/api/batches", json=body())
+        resume = c.post("/api/batches/b1/resume")
+        assert (again.status_code, again.json()["error"]) == (409, "batch_busy")
+        assert (resume.status_code, resume.json()["error"]) == (409, "batch_busy")
+        assert c.get("/api/batches/b1").json()["state"] == "running"
+
+        documents.released.set()
+        assert s.wait(c, "b1")["state"] == "finished"
+        exists = c.post("/api/batches", json=body())
+        assert (exists.status_code, exists.json()["error"]) == (409, "batch_exists")
+        done = c.post("/api/batches/b1/resume")  # finished: nothing re-runs
+        assert done.status_code == 200 and done.json()["state"] == "finished"
+    assert documents.calls[APPS[0].resume_ref] == 1
+
+
+def test_resume_under_changed_policies_is_409():
+    import dataclasses
+
+    _, opener = world()
+    with s.local_client(create_app(opener)) as c:
+        c.post("/api/batches", json=body())
+        s.wait(c, "b1")
+        service = opener.services[0]
+        service.bundle = dataclasses.replace(
+            service.bundle, versions={**service.bundle.versions, "x": "y"}
+        )
+        r = c.post("/api/batches/b1/resume")
+    assert (r.status_code, r.json()["error"]) == (409, "policies_changed")
+
+
+# ── validation ───────────────────────────────────────────
+
+
+def test_validation_errors_name_fields_never_values():
+    _, opener = world()
+    bad = body()
+    bad["applications"][0]["track"] = SECRET_NAME
+    del bad["applications"][1]["name"]
+    bad["applications"][2]["resume_ref"] = {"token": SECRET_TOKEN}
+    bad["extra"] = SECRET_TOKEN
+    with s.local_client(create_app(opener)) as c:
+        r = c.post("/api/batches", json=bad)
+        dup = c.post("/api/batches", json=body(apps=[APPS[0], APPS[0]]))
+        path = c.get("/api/batches/not%20valid")
+        broken = c.post(
+            "/api/batches",
+            content=f'{{"applications": "{SECRET_NAME}',
+            headers={"content-type": "application/json"},
+        )
+    assert r.status_code == 422
+    assert r.json()["error"] == "invalid_request"
+    assert {f["field"] for f in r.json()["fields"]} == {
+        "body.applications.0.track",
+        "body.applications.1.name",
+        "body.applications.2.resume_ref",
+        "body.extra",
+    }
+    assert dup.status_code == 422
+    assert dup.json()["fields"] == [
+        {"field": "body.applications", "type": "duplicate_application_id"}
+    ]
+    assert path.status_code == 422
+    assert path.json()["fields"][0]["field"] == "path.batch_id"
+    assert broken.status_code == 422
+    for response in (r, dup, path, broken):
+        assert SECRET_NAME not in response.text
+        assert SECRET_TOKEN not in response.text
+
+
+# ── failure, shutdown, restart ───────────────────────────
+
+
+@pytest.mark.filterwarnings("ignore:coroutine 'arun_with_retry' was never awaited")
+def test_a_failed_run_keeps_a_type_only_and_resumes(caplog):
+    leak = f"{SECRET_NAME} {SECRET_TOKEN}"
+    documents, opener = world(crash={APPS[0].resume_ref: s.Crash(leak)})
+
+    class LeakySalary:
+        async def salary_band(self, years, base_pay):
+            raise RuntimeError(leak)
+
+    opener.deps = demo_deps(FILES, documents=documents, salary=LeakySalary())
+    caplog.set_level(logging.DEBUG)
+    with s.local_client(create_app(opener)) as c:
+        c.post("/api/batches", json=body())
+        failed = s.wait(c, "b1")
+        assert failed["state"] == "failed"
+        assert failed["run"]["state"] == "failed"
+        assert failed["run"]["error_type"] == "Crash"
+        assert failed["checkpoint"]["pending"]
+        texts = [c.get("/api/batches/b1").text, c.get("/api/batches/b1/report").text]
+
+        documents.crash.clear()
+        assert c.post("/api/batches/b1/resume").status_code == 202
+        done = s.wait(c, "b1")
+        assert done["state"] == "finished"
+        assert done["run"]["use_case"] == "resume_batch"
+        texts.append(json.dumps(done, ensure_ascii=False))
+    for text in [*texts, caplog.text]:
+        assert SECRET_NAME not in text and SECRET_TOKEN not in text
+    assert "Crash" in caplog.text
+
+
+def test_shutdown_cancels_running_runs_and_a_new_app_resumes_from_the_checkpoint():
+    held = APPS[0].resume_ref
+    documents, opener = world(hold={held})
+    with s.local_client(create_app(opener)) as c:
+        c.post("/api/batches", json=body())
+        s.wait_for(documents.held.is_set)
+        others = [a.resume_ref for a in APPS[1:]]
+        s.wait_for(lambda: all(documents.calls[r] for r in others))
+        assert c.get("/api/batches/b1").json()["state"] == "running"
+        time.sleep(0.5)  # let the other applicants finish and checkpoint their writes
+    # Leaving the client ran the lifespan shutdown: the run was cancelled.
+    record = opener.services[0]._runs[f"batch:{s.BUNDLE.posting.id}:b1"]
+    assert record.state == "cancelled" and record.task.done()
+    assert record.finished_at is not None
+
+    # A new app over the same checkpointer, as after a restart.
+    documents.released.set()
+    with s.local_client(create_app(opener)) as c:
+        status = c.get("/api/batches/b1").json()
+        assert status["state"] == "interrupted"
+        assert status["run"] is None and status["checkpoint"]["pending"]
+        assert c.post("/api/batches/b1/resume").status_code == 202
+        assert s.wait(c, "b1")["state"] == "finished"
+    assert documents.calls[held] == 2  # redone: it never finished
+    assert all(documents.calls[r] == 1 for r in others)  # not redone
+
+
+# ── localhost only ───────────────────────────────────────
+
+
+def test_only_loopback_host_headers_are_accepted():
+    _, opener = world()
+    app = create_app(opener)
+    with s.local_client(app) as c:
+        assert c.get("/health/live").status_code == 200
+        assert (
+            c.get("/health/live", headers={"host": "localhost:8000"}).status_code == 200
+        )
+        assert (
+            c.get("/health/live", headers={"host": "evil.example"}).status_code == 400
+        )
