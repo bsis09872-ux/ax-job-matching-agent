@@ -150,6 +150,11 @@ def test_finalize_builds_rankable_result():
     assert out["score"].value == 44.4
     assert out["result"].rankable and out["result"].policy_version == "p1"
     assert "system_issues" not in out
+    assert out["result"].salary_status == "pending"
+    failed = finalize(
+        {**pick("B"), "criteria": criteria(B, review={"C5"}), "salary_status": "failed"}
+    )
+    assert failed["result"].salary_status == "failed" and failed["result"].rankable
 
 
 def test_missing_track_weights_stops_with_policy_issue():

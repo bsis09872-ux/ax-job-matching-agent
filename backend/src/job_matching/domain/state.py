@@ -19,6 +19,7 @@
 - 포트폴리오 보충은 Unknown 이 있을 때만, 정책이 정한 횟수만 (SupplementRecord). 합의 조정과 카운터를 나눈다.
 - 선별 정책 (SelectionPolicy): ratio · count · hiring_multiplier, 모드별 필수값 검증, 경계 동점 포함.
 - 보상 정보 (SalaryCheck) 는 참고용 — 점수 · 순위 · 선별에 쓰지 않는다. 판정용 갈래 (route) 는 뺐다.
+  조회 결과는 salary_status 로 남긴다. 조회 실패는 SystemIssue 가 아니다 — 순위에서 빼지 않는다.
 - 평가 제한: 사실 종류에 나이 · 학력 · 가족관계 칸이 없다. 평가는 개인정보를 가린 서류로만 한다.
 """
 
@@ -33,6 +34,7 @@ Grade = Literal[
     1, 2, 3, 4
 ]  # 1 키워드 나열 · 2 수행 · 3 수치 있는 성과 · 4 반복된 성과. Unknown = None
 CriterionId = Literal["C1", "C2", "C3", "C4", "C5"]
+SalaryStatus = Literal["pending", "success", "not_applicable", "failed"]
 CRITERIA: dict[str, str] = {
     "C1": "직무 적합",
     "C2": "임팩트 근거",
@@ -431,7 +433,8 @@ class EvaluationResult(BaseModel):
     facts: list[Fact] = []
     risks: list[Risk] = []
     supplement: SupplementRecord
-    salary: SalaryCheck | None = None
+    salary: SalaryCheck | None = None  # salary_status 가 success 일 때만 값이 있다
+    salary_status: SalaryStatus = "pending"
     issues: list[SystemIssue] = []
     policy_version: str
     rubric_version: str
@@ -448,6 +451,8 @@ class EvaluationResult(BaseModel):
 
     @model_validator(mode="after")
     def _traceable(self):
+        if (self.salary_status == "success") != (self.salary is not None):
+            raise ValueError("보상 참고 값은 salary_status 가 success 일 때만 있다")
         if not self.issues:
             if set(self.criteria) != set(CRITERIA) or self.score is None:
                 raise ValueError(
@@ -635,7 +640,8 @@ class ApplicantState(TypedDict, total=False):
         float | None
     )  # 보상 참고 레벨에만 쓴다 (신입 · 경력 분류에 쓸지는 미결)
     desired_pay: PayAsk
-    salary: SalaryCheck | None  # 보상 참고 (4.1). 희망 기본급을 쓸 수 없으면 None
+    salary: SalaryCheck | None  # 보상 참고 (4.1). 조회에 성공했을 때만 값이 있다
+    salary_status: SalaryStatus  # 실패는 여기에만 남긴다 (system_issues 에 넣지 않는다)
     # 독립 평가 (3.3) — 국소 재평가는 그 평가자의 출력을 갈아 끼운다
     tech_lead: EvaluatorOutput
     hr_agent: EvaluatorOutput
@@ -672,7 +678,7 @@ class BatchState(TypedDict, total=False):
     ]  # 지원자 ID → 질문 (선별 지원자만)
     cards: Annotated[
         dict[str, str], operator.or_
-    ]  # 지원자 ID → Notion 카드 주소. 있으면 다시 발행하지 않는다
+    ]  # 지원자 ID → Notion 카드 주소. 있으면 새로 만들지 않는다 (내용 갱신은 발행 단계가 정한다)
     system_issues: Annotated[
         list[SystemIssue], operator.add
     ]  # 발행 실패 등 — 발행 단계만 재시도
