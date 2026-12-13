@@ -128,6 +128,10 @@ def main(
         help="add missing properties and options (NOTION_ENV=dev; needs approval)",
     )
     args = parser.parse_args(argv)
+    # Property names are Korean; a Windows console defaults to cp949.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
 
     if env_file is not None:
         load_dotenv(env_file, override=False)
