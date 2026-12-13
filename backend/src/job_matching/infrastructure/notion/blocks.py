@@ -2,9 +2,10 @@
 
 API 2025-09-03 has no documented Markdown endpoint (Markdown create/update is
 documented from 2026-03-11), so the common Markdown is converted here.
-Supported, one construct per line: ``## `` / ``### `` headings, ``- `` bullets,
-``> `` quotes, pipe tables (the ``|---|`` row is skipped, ``\\|`` is a literal
-pipe), blank lines, and paragraphs. Inline ``**bold**`` is kept; everything
+Supported, one construct per line (the seven elements of card design v3 §5):
+``# `` / ``## `` / ``### `` headings, ``- `` bullets, ``> `` quotes, pipe tables
+(the ``|---|`` row is skipped), blank lines and paragraphs. ``\\|`` is a
+literal pipe everywhere. Inline ``**bold**`` is kept; everything
 else is plain text — applicant text cannot inject links or other blocks.
 """
 
@@ -18,6 +19,7 @@ _PIPE = re.compile(r"(?<!\\)\|")
 
 def rich_text(text: str) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
+    text = text.replace("\\|", "|")
     for i, part in enumerate(text.split("**")):
         bold = i % 2 == 1
         for start in range(0, len(part), MAX_TEXT):
@@ -38,7 +40,7 @@ def block(kind: str, text: str | None = None) -> dict[str, Any]:
 
 def _cells(line: str) -> list[str]:
     inner = line.strip()[1:-1] if line.strip().endswith("|") else line.strip()[1:]
-    return [c.strip().replace("\\|", "|") for c in _PIPE.split(inner)]
+    return [c.strip() for c in _PIPE.split(inner)]
 
 
 def _table(rows: list[list[str]]) -> dict[str, Any]:
@@ -81,6 +83,8 @@ def markdown_to_blocks(markdown: str) -> list[dict[str, Any]]:
             blocks.append(block("heading_3", line[4:]))
         elif line.startswith("## "):
             blocks.append(block("heading_2", line[3:]))
+        elif line.startswith("# "):
+            blocks.append(block("heading_1", line[2:]))
         elif line.startswith("- "):
             blocks.append(block("bulleted_list_item", line[2:]))
         elif line.startswith("> "):

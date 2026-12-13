@@ -12,7 +12,7 @@ from typing import Any
 
 import httpx2
 
-from job_matching.application.cards.models import CardPublishRequest, PageRef
+from job_matching.application.cards.models import CardPage, CardPublishRequest
 from job_matching.infrastructure.mcp.client import (
     call_tool,
     check_endpoint,
@@ -26,6 +26,7 @@ from job_matching.infrastructure.notion.server import (
     CARD_WRITE_TOOLS,
     CREATE_CARD,
     FIND_CARD,
+    LIST_BATCH_CARDS,
     SET_CARD_SELECTION,
     UPDATE_CARD,
 )
@@ -56,17 +57,31 @@ class NotionMCPCardGateway:
             return await call_tool(session, tools, name, arguments)
 
     @staticmethod
-    def _page(data: dict[str, Any]) -> PageRef:
-        page_id, url = data.get("page_id"), data.get("url")
-        if not isinstance(page_id, str) or not isinstance(url, str) or not page_id:
+    def _page(data: dict[str, Any]) -> CardPage:
+        try:
+            page = CardPage.model_validate(
+                {k: data.get(k) for k in CardPage.model_fields}
+            )
+        except ValueError:
+            raise BoundaryError("Notion MCP returned an invalid card page") from None
+        if not page.page_id:
             raise BoundaryError("Notion MCP returned an invalid card page")
-        return PageRef(page_id=page_id, url=url)
+        return page
 
-    async def find(self, card_key: str) -> PageRef | None:
-        data = await self._call(FIND_CARD, {"card_key": card_key})
+    async def find(self, batch_id: str, application_id: str) -> CardPage | None:
+        data = await self._call(
+            FIND_CARD, {"batch_id": batch_id, "application_id": application_id}
+        )
         return self._page(data) if data.get("found") else None
 
-    async def create(self, request: CardPublishRequest) -> PageRef:
+    async def list_batch(self, batch_id: str) -> list[CardPage]:
+        data = await self._call(LIST_BATCH_CARDS, {"batch_id": batch_id})
+        cards = data.get("cards")
+        if not isinstance(cards, list):
+            raise BoundaryError("Notion MCP returned an invalid card list")
+        return [self._page(c) for c in cards]
+
+    async def create(self, request: CardPublishRequest) -> CardPage:
         properties = mapper.automatic_properties(request, self._clock)
         properties |= mapper.initial_hr_properties()
         return self._page(
@@ -76,7 +91,7 @@ class NotionMCPCardGateway:
             )
         )
 
-    async def update(self, page_id: str, request: CardPublishRequest) -> PageRef:
+    async def update(self, page_id: str, request: CardPublishRequest) -> CardPage:
         return self._page(
             await self._call(
                 UPDATE_CARD,
@@ -88,15 +103,11 @@ class NotionMCPCardGateway:
             )
         )
 
-    async def set_selection(
-        self, page_id: str, *, selected: bool, selection_version: str
-    ) -> None:
+    async def set_selection(self, page_id: str, *, selected: bool) -> None:
         await self._call(
             SET_CARD_SELECTION,
             {
                 "page_id": page_id,
-                "properties": mapper.selection_properties(
-                    selected, selection_version, self._clock
-                ),
+                "properties": mapper.selection_properties(selected, self._clock),
             },
         )

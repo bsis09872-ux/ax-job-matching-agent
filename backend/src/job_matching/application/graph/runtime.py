@@ -12,7 +12,6 @@ from pydantic import ValidationError
 
 from job_matching.application.contracts import (
     CardPublisher,
-    CardRenderer,
     ConflictReviewer,
     DocumentParser,
     DocumentSource,
@@ -61,7 +60,6 @@ class GraphDeps:
     reviewer: ConflictReviewer
     salary: SalaryReference
     questions: QuestionWriter
-    renderer: CardRenderer
     publisher: CardPublisher
     sleep: Callable[[float], Awaitable[None]] = field(default=asyncio.sleep)
 

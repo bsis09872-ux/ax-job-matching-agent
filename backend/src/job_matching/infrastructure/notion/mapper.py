@@ -1,7 +1,9 @@
-"""CardPublishRequest → Notion properties and body (design v2 §3, §4).
+"""CardPublishRequest → Notion properties and body (card design v3 §3, §5).
 
 Only automatic properties are produced; the HR decision is initialised once,
 at creation, and never sent again. Salary amounts are not in any property.
+Every automatic property but 현재 선별 and 발행 갱신일 is also printed in the
+body, so the body hash covers it.
 """
 
 from collections.abc import Callable
@@ -16,6 +18,7 @@ from job_matching.infrastructure.notion.blocks import (
 )
 from job_matching.infrastructure.notion.schema import (
     AUTOMATIC,
+    CONTENT_HASH,
     HR_DECISION_DEFAULT,
     SELECTION,
 )
@@ -40,14 +43,13 @@ def automatic_properties(
         "순위 범위": {"select": {"name": rank.scope}},
         "순위": {"number": rank.rank},
         "대표 점수": {"number": score.value},
-        "근거 커버리지": {"number": score.coverage},
+        "기준 확인율": {"number": score.coverage},
         "포트폴리오": {"checkbox": app.portfolio_submitted},
-        "현재 선별": {"checkbox": request.selected},
-        "카드 키": _text(request.card_key),
+        "이력서 원본": _text(app.resume_ref),
+        "현재 선별": {"checkbox": True},  # only selected cards are published
         "배치 ID": _text(card.batch_id),
         "지원서 ID": _text(app.id),
-        "선별 버전": _text(card.selection_version),
-        "자동 내용 해시": _text(request.content_hash),
+        CONTENT_HASH: _text(request.content_hash),
         "발행 갱신일": {"date": {"start": now().isoformat()}},
     }
     assert set(props) == AUTOMATIC
@@ -58,12 +60,15 @@ def initial_hr_properties() -> dict[str, Any]:
     return {"HR 결정": {"select": {"name": HR_DECISION_DEFAULT}}}
 
 
-def selection_properties(
-    selected: bool, selection_version: str, now: Callable[[], datetime]
-) -> dict[str, Any]:
+def without_hash(properties: dict[str, Any]) -> dict[str, Any]:
+    """The same properties with an empty hash: written before the body, so a
+    card whose body write fails never looks up to date."""
+    return properties | {CONTENT_HASH: _text("")}
+
+
+def selection_properties(selected: bool, now: Callable[[], datetime]) -> dict[str, Any]:
     props = {
         "현재 선별": {"checkbox": selected},
-        "선별 버전": _text(selection_version),
         "발행 갱신일": {"date": {"start": now().isoformat()}},
     }
     assert set(props) == SELECTION

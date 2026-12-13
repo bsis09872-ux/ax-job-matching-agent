@@ -1,6 +1,6 @@
-"""The card database schema (notion-card-design-v2 §3) and its checks (§7).
+"""The card database schema (lab/docs/notion-card-design.md §3, v3) and checks (§7).
 
-Sixteen properties: fourteen automatic, two owned by HR. Initialisation is
+Fifteen properties: thirteen automatic, two owned by HR. Initialisation is
 compare → dry-run → (explicit approval) add what is missing → compare again.
 Nothing is ever deleted or retyped: a property with the wrong type is
 reported and blocks the apply step for a person to resolve.
@@ -28,25 +28,28 @@ CARD_PROPERTIES: tuple[PropertySpec, ...] = (
     PropertySpec("순위 범위", "select", "auto", ("신입", "경력", "전체")),
     PropertySpec("순위", "number", "auto"),
     PropertySpec("대표 점수", "number", "auto"),
-    PropertySpec("근거 커버리지", "number", "auto"),
+    PropertySpec("기준 확인율", "number", "auto"),
     PropertySpec("포트폴리오", "checkbox", "auto"),
+    # Drive file ID for now; becomes url once the reference format is decided (§8).
+    PropertySpec("이력서 원본", "rich_text", "auto"),
     PropertySpec("현재 선별", "checkbox", "auto"),
     PropertySpec(
         "HR 결정", "select", "hr", (HR_DECISION_DEFAULT, "면접 진행", "보류", "미진행")
     ),
     PropertySpec("HR 결정 사유", "rich_text", "hr"),
-    PropertySpec("카드 키", "rich_text", "auto"),
     PropertySpec("배치 ID", "rich_text", "auto"),
     PropertySpec("지원서 ID", "rich_text", "auto"),
-    PropertySpec("선별 버전", "rich_text", "auto"),
     PropertySpec("자동 내용 해시", "rich_text", "auto"),
     PropertySpec("발행 갱신일", "date", "auto"),
 )
 BY_NAME = {p.name: p for p in CARD_PROPERTIES}
 AUTOMATIC = frozenset(p.name for p in CARD_PROPERTIES if p.owner == "auto")
 HR_OWNED = frozenset(p.name for p in CARD_PROPERTIES if p.owner == "hr")
-SELECTION = frozenset({"현재 선별", "선별 버전", "발행 갱신일"})
-CARD_KEY = "카드 키"
+SELECTION = frozenset({"현재 선별", "발행 갱신일"})
+BATCH_ID = "배치 ID"
+APPLICATION_ID = "지원서 ID"
+CONTENT_HASH = "자동 내용 해시"
+CURRENT_SELECTION = "현재 선별"
 
 
 @dataclass

@@ -9,10 +9,11 @@
   makes no pass/fail decision.
 - Each applicant, question set and card is its own task, so after a crash the
   thread resumes without redoing finished work.
-- Every selected card goes to the publishing service, which decides
-  create / update / unchanged from its records (a URL in ``cards`` alone does
-  not skip a card, design v2 §8). ``reconcile`` then flips 현재 선별 on cards of
-  this batch that are no longer selected; their pages are kept.
+- Every selected card goes to the publishing service, which looks the card
+  up by batch ID + application ID and decides create / update / unchanged
+  from the body hash (card design v3 §6; ``cards`` holds the URLs and means
+  "it exists, do not create it again"). ``reconcile`` then turns 현재 선별 off
+  on cards of this batch that are no longer selected; their pages are kept.
 - Question or card failures are recorded as SystemIssue and do not undo the
   ranking; publishing can be retried on its own (use_cases.batch).
 """
@@ -64,7 +65,7 @@ def results_version(results: list[EvaluationResult]) -> str:
 
     Salary reference fields are left out, so a salary refresh (a new result
     entry with only the reference changed) keeps the same results_version and
-    selection_version; the card's content_hash still changes.
+    selection; the card body (and so its hash) still changes.
     """
     payload = json.dumps(
         [
@@ -82,7 +83,8 @@ def selected_ids(selections: list[SelectionResult]) -> list[str]:
 
 
 def selection_version(state: BatchGraphState) -> str:
-    return f"{state['selection_policy'].version}@{state['results_version']}"
+    """The selection policy's version (card design v3 §2, §8)."""
+    return state["selection_policy"].version
 
 
 def build_card(state: BatchGraphState, application_id: str) -> Card:
@@ -141,7 +143,6 @@ def build_batch_graph(
         return {
             "results_version": results_version(results),
             "ranking": rank_batch(results, state["selection_policy"].ranking_scope),
-            "card_revision": state.get("card_revision", 0) + 1,
         }
 
     def select(state: BatchGraphState) -> dict:
@@ -194,14 +195,7 @@ def build_batch_graph(
         sends = [
             Send(
                 "publish",
-                {
-                    "request": prepare_request(
-                        build_card(state, i),
-                        deps.renderer,
-                        results_version=state["results_version"],
-                        revision=state["card_revision"],
-                    )
-                },
+                {"request": prepare_request(build_card(state, i))},
             )
             for i in selected_ids(state.get("selections", []))
         ]
@@ -224,16 +218,12 @@ def build_batch_graph(
                     )
                 ]
             }
-        if published.action == "stale":
-            return {}
         return {"cards": {app_id: published.page_url}}
 
     async def reconcile(state: BatchGraphState) -> dict:
         request = SelectionSyncRequest(
             batch_id=state["batch_id"],
-            selection_version=selection_version(state),
             selected=selected_ids(state.get("selections", [])),
-            revision=state["card_revision"],
         )
         try:
             await call(

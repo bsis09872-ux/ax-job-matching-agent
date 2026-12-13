@@ -22,8 +22,7 @@ from pathlib import Path
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 
-from job_matching.application.cards.interim import InterimCardRenderer
-from job_matching.application.cards.models import PageRef
+from job_matching.application.cards.models import CardPage
 from job_matching.application.cards.publishing import CardPublishingService
 from job_matching.application.contracts import (
     ConflictReview,
@@ -46,7 +45,6 @@ from job_matching.domain.state import (
     SalaryCheck,
 )
 from job_matching.infrastructure.private.policy_loader import FilePolicyProvider
-from job_matching.infrastructure.publishing.memory import InMemoryPublishRecordStore
 
 FIXTURES = Path(__file__).parents[3] / "fixtures" / "policy"
 PHONE = "010-0000-1234"
@@ -305,10 +303,15 @@ class Questions:
 
 @dataclass
 class Gateway:
-    """Fake card database. Pages keep an HR value that only HR could change."""
+    """Fake card database. Pages keep an HR value that only HR could change.
+
+    Writes follow the real order: an empty hash first, then the body, then the
+    hash, so a failure in between leaves a card that does not look current.
+    """
 
     fail: set[str] = field(default_factory=set)  # application IDs whose writes fail
     lose_create: set[str] = field(default_factory=set)  # page made, response lost
+    break_body: set[str] = field(default_factory=set)  # body write fails once
     pages: dict[str, dict] = field(default_factory=dict)
     calls: list[tuple[str, str]] = field(default_factory=list)  # (operation, app ID)
 
@@ -321,11 +324,28 @@ class Gateway:
         (page,) = [p for p in self.pages.values() if p["app"] == app_id]
         return page
 
-    async def find(self, card_key: str):
-        found = [p for p in self.pages.values() if p["key"] == card_key]
+    @staticmethod
+    def _card(page: dict) -> CardPage:
+        return CardPage(
+            page_id=page["id"],
+            url=page["url"],
+            application_id=page["app"],
+            content_hash=page["hash"],
+            selected=page["selected"],
+        )
+
+    async def find(self, batch_id: str, application_id: str):
+        found = [
+            p
+            for p in self.pages.values()
+            if p["batch"] == batch_id and p["app"] == application_id
+        ]
         if len(found) > 1:
             raise RuntimeError("duplicate_cards")
-        return PageRef(page_id=found[0]["id"], url=found[0]["url"]) if found else None
+        return self._card(found[0]) if found else None
+
+    async def list_batch(self, batch_id: str) -> list[CardPage]:
+        return [self._card(p) for p in self.pages.values() if p["batch"] == batch_id]
 
     async def create(self, request):
         app_id = request.card.application.id
@@ -334,34 +354,38 @@ class Gateway:
         self.pages[page_id] = {
             "id": page_id,
             "url": f"https://notion.example/{page_id}",
-            "key": request.card_key,
+            "batch": request.card.batch_id,
             "app": app_id,
             "hr_decision": "미검토",
+            "hash": "",
+            "selected": True,
         }
         self._write(page_id, request)
         if app_id in self.lose_create:
             self.lose_create.discard(app_id)
             raise TimeoutError("response lost")
-        return PageRef(page_id=page_id, url=self.pages[page_id]["url"])
+        return self._card(self.pages[page_id])
 
     async def update(self, page_id: str, request):
         self._check("update", request.card.application.id)
+        self.pages[page_id]["hash"] = ""
         self._write(page_id, request)
-        return PageRef(page_id=page_id, url=self.pages[page_id]["url"])
+        return self._card(self.pages[page_id])
 
-    async def set_selection(self, page_id, *, selected, selection_version):
+    async def set_selection(self, page_id, *, selected):
         page = self.pages[page_id]
         self._check("select", page["app"])
-        page |= {"selected": selected, "selection_version": selection_version}
+        page["selected"] = selected
 
     def _write(self, page_id: str, request) -> None:
-        self.pages[page_id] |= {
-            "selected": request.selected,
-            "selection_version": request.card.selection_version,
-            "hash": request.content_hash,
-            "markdown": request.markdown,
-            "card": request.card,
-        }
+        page = self.pages[page_id]
+        page |= {"selected": True, "markdown": request.markdown, "card": request.card}
+        app_id = request.card.application.id
+        if app_id in self.break_body:
+            self.break_body.discard(app_id)
+            page["markdown"] = page["markdown"][:10]  # half-written body
+            raise ConnectionError("body write failed")
+        page["hash"] = request.content_hash
 
 
 @dataclass
@@ -375,14 +399,9 @@ class World:
     salary: Salary = field(default_factory=Salary)
     questions: Questions = field(default_factory=Questions)
     gateway: Gateway = field(default_factory=Gateway)
-    records: InMemoryPublishRecordStore = field(
-        default_factory=lambda: InMemoryPublishRecordStore("local")
-    )
 
     def publisher(self) -> CardPublishingService:
-        return CardPublishingService(
-            self.gateway, self.records, lease=timedelta(minutes=5), clock=clock
-        )
+        return CardPublishingService(self.gateway)
 
     def deps(self) -> GraphDeps:
         async def no_sleep(_seconds: float) -> None:
@@ -397,7 +416,6 @@ class World:
             reviewer=self.reviewer,
             salary=self.salary,
             questions=self.questions,
-            renderer=InterimCardRenderer(),
             publisher=self.publisher(),
             sleep=no_sleep,
         )

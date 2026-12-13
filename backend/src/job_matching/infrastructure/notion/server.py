@@ -2,7 +2,7 @@
 
 The server is the only process that holds the Notion integration token; MCP
 clients see neither the token nor the database ID. By default every tool is
-read-only. Card write tools (find/create/update/set selection) are registered
+read-only. Card write tools (find/list/create/update/set selection) are registered
 only with ``card_writes=True``; wiring does not enable them before the card
 schema is approved. Write inputs are re-checked by CardWriter (automatic
 properties only, HR values never written). Responses carry IDs, URLs, names,
@@ -31,10 +31,13 @@ CHECK_CONNECTION = "check_connection"
 DESCRIBE_TARGET = "describe_target"
 CHECK_CARD_SCHEMA = "check_card_schema"
 FIND_CARD = "find_card"
+LIST_BATCH_CARDS = "list_batch_cards"
 CREATE_CARD = "create_card"
 UPDATE_CARD = "update_card"
 SET_CARD_SELECTION = "set_card_selection"
-CARD_WRITE_TOOLS = frozenset({FIND_CARD, CREATE_CARD, UPDATE_CARD, SET_CARD_SELECTION})
+CARD_WRITE_TOOLS = frozenset(
+    {FIND_CARD, LIST_BATCH_CARDS, CREATE_CARD, UPDATE_CARD, SET_CARD_SELECTION}
+)
 NO_ACCESS = frozenset({403, 404})
 
 READ_ONLY = ToolAnnotations(readOnlyHint=True, idempotentHint=True, openWorldHint=True)
@@ -62,6 +65,13 @@ class CardPage(BaseModel):
     found: bool = True
     page_id: str = ""
     url: str = ""
+    application_id: str = ""
+    content_hash: str = ""
+    selected: bool = False
+
+
+class BatchCards(BaseModel):
+    cards: list[CardPage]
 
 
 def _tool_error(exc: NotionAPIError) -> ToolError:
@@ -181,12 +191,22 @@ def _register_card_writes(
 
     @server.tool(
         name=FIND_CARD,
-        description="Find the card page with a card key.",
+        description="Find the card of one batch ID and application ID.",
         annotations=READ_ONLY,
     )
-    async def find_card(card_key: str) -> CardPage:
-        ref = await run(lambda w: w.find(card_key))
+    async def find_card(batch_id: str, application_id: str) -> CardPage:
+        ref = await run(lambda w: w.find(batch_id, application_id))
         return CardPage(**ref) if ref else CardPage(found=False)
+
+    @server.tool(
+        name=LIST_BATCH_CARDS,
+        description="List the cards of one batch ID (IDs, hash and selection only).",
+        annotations=READ_ONLY,
+    )
+    async def list_batch_cards(batch_id: str) -> BatchCards:
+        return BatchCards(
+            cards=[CardPage(**c) for c in await run(lambda w: w.list_batch(batch_id))]
+        )
 
     @server.tool(
         name=CREATE_CARD,

@@ -32,7 +32,6 @@ class BatchGraphState(BatchState, total=False):
     salary_retries: Annotated[dict[str, SalaryRetry], operator.or_]
     # Increases when publishable state changes (ranking, salary refresh); card
     # publishing refuses requests older than what a card already shows.
-    card_revision: int
 
 
 # Types the checkpointer may restore: the shared State's list plus the graph's own.

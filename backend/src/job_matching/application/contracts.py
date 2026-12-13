@@ -13,9 +13,9 @@ Status (see guides/architecture-guide.md §7):
 - EvaluatorAgent: evaluation nodes (WBS 3.3, 영민), request fields proposed here.
 - ConflictReviewer: Screening / Chair nodes (WBS 3.7), owner undecided.
 - QuestionWriter: interview questions (WBS 3.10), owner undecided.
-- CardRenderer: common card Markdown (영민); application/cards/interim.py stands in.
-- CardPublisher / CardGateway / PublishRecordStore: card publishing
-  (notion-card-design-v2 §6), pending the card agreement.
+- CardPublisher / CardGateway: card publishing. Rules agreed in
+  lab/docs/notion-card-design.md §6 (v3); field names move to ports.py in a
+  PR reviewed by both owners. The body comes from application/card.py.
 """
 
 from typing import Literal, Protocol
@@ -23,15 +23,13 @@ from typing import Literal, Protocol
 from pydantic import BaseModel, ConfigDict, Field
 
 from job_matching.application.cards.models import (
+    CardPage,
     CardPublishRequest,
     CardPublishResult,
-    PageRef,
-    PublishRecord,
     SelectionSyncRequest,
     SelectionSyncResult,
 )
 from job_matching.domain.state import (
-    Card,
     CriterionId,
     Disagreement,
     DocKind,
@@ -143,17 +141,6 @@ class QuestionWriter(Protocol):
     ) -> list[Question]: ...
 
 
-class CardRenderer(Protocol):
-    """render_card(Card) → common Markdown (design §5, contract kept with 영민).
-
-    ``version`` changes whenever the output format changes, so cards re-render.
-    """
-
-    version: str
-
-    def render(self, card: Card) -> str: ...
-
-
 class CardPublisher(Protocol):
     """Publish one card and keep the batch's cards in step with the selection."""
 
@@ -167,31 +154,22 @@ class CardPublisher(Protocol):
 class CardGateway(Protocol):
     """The card database itself (Notion). Writes automatic content only.
 
-    Bound to one environment (dev or prod) when built; never sees HR values.
+    Bound to one environment (dev or prod) when built; never sends HR values
+    after creation.
     """
 
-    async def find(self, card_key: str) -> PageRef | None:
-        """The page with this card key; an error if more than one exists."""
+    async def find(self, batch_id: str, application_id: str) -> CardPage | None:
+        """The card of this batch and application; an error if there are two."""
         ...
 
-    async def create(self, request: CardPublishRequest) -> PageRef: ...
+    async def list_batch(self, batch_id: str) -> list[CardPage]: ...
 
-    async def update(self, page_id: str, request: CardPublishRequest) -> PageRef:
-        """Rewrite automatic properties and the automatic body region."""
+    async def create(self, request: CardPublishRequest) -> CardPage:
+        """New page: automatic properties, HR decision 미검토, body."""
         ...
 
-    async def set_selection(
-        self, page_id: str, *, selected: bool, selection_version: str
-    ) -> None: ...
-
-
-class PublishRecordStore(Protocol):
-    """Publishing records, unique per environment and card key (PostgreSQL)."""
-
-    async def get(self, card_key: str) -> PublishRecord | None: ...
-
-    async def replace(self, expected: PublishRecord | None, new: PublishRecord) -> bool:
-        """Write ``new`` only if the stored record is still ``expected``."""
+    async def update(self, page_id: str, request: CardPublishRequest) -> CardPage:
+        """Rewrite the body, then the automatic properties (hash last)."""
         ...
 
-    async def list_batch(self, batch_id: str) -> list[PublishRecord]: ...
+    async def set_selection(self, page_id: str, *, selected: bool) -> None: ...

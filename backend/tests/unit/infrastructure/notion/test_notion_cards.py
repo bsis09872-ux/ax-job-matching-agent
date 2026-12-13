@@ -3,13 +3,12 @@
 import importlib.util
 import sys
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx2
 import pytest
 
-from job_matching.application.cards.interim import InterimCardRenderer
 from job_matching.application.cards.publishing import (
     CardPublishingService,
     prepare_request,
@@ -30,7 +29,6 @@ from job_matching.infrastructure.notion.server import (
     CHECK_CARD_SCHEMA,
     create_server,
 )
-from job_matching.infrastructure.publishing.memory import InMemoryPublishRecordStore
 
 
 def _load(name: str, path: Path):
@@ -50,10 +48,9 @@ pytestmark = pytest.mark.asyncio
 NOW = datetime(2026, 12, 13, 9, 0, tzinfo=UTC)
 MCP_TOKEN = "notion-mcp-test-token-" + "c" * 16
 URL = "http://127.0.0.1:8102/mcp"
-RENDERER = InterimCardRenderer()
 
 
-async def sample_request(revision=1, **card_update):
+async def sample_request(**card_update):
     """A publish request for a synthetic, selected applicant."""
     from job_matching.application.graph.batch import build_batch_graph
     from job_matching.application.use_cases.batch import start_batch
@@ -63,11 +60,9 @@ async def sample_request(revision=1, **card_update):
     graph = build_batch_graph(
         w.deps(), support.SETTINGS, checkpointer=support.memory_saver()
     )
-    out = await start_batch(graph, support.bundle(), "b1", [support.application("A")])
+    await start_batch(graph, support.bundle(), "b1", [support.application("A")])
     card = w.gateway.by_app("A")["card"].model_copy(update=card_update)
-    return prepare_request(
-        card, RENDERER, results_version=out["results_version"], revision=revision
-    )
+    return prepare_request(card)
 
 
 def full_schema() -> dict:
@@ -86,31 +81,37 @@ def writer(notion) -> CardWriter:
 # ── mapping ─────────────────────────────────────────────
 
 
-async def test_properties_follow_the_sixteen_property_design():
+async def test_properties_follow_the_fifteen_property_design():
     request = await sample_request()
     auto = mapper.automatic_properties(request, lambda: NOW)
-    assert set(auto) == schema.AUTOMATIC and len(auto) == 14
-    assert len(schema.CARD_PROPERTIES) == 16 and schema.HR_OWNED == {
+    assert set(auto) == schema.AUTOMATIC and len(auto) == 13
+    assert len(schema.CARD_PROPERTIES) == 15 and schema.HR_OWNED == {
         "HR 결정",
         "HR 결정 사유",
     }
     assert not set(auto) & schema.HR_OWNED
-    assert auto["카드 키"]["rich_text"][0]["text"]["content"] == "b1:A"
+    assert not {"카드 키", "선별 버전", "근거 커버리지"} & set(auto)  # v3 §3
+    assert auto["이력서 원본"]["rich_text"][0]["text"]["content"] == "A-resume"
+    assert auto["기준 확인율"] == {"number": request.card.result.score.coverage}
+    assert auto["자동 내용 해시"]["rich_text"][0]["text"]["content"] == (
+        request.content_hash
+    )
     assert auto["현재 선별"] == {"checkbox": True}
     assert auto["발행 갱신일"] == {"date": {"start": NOW.isoformat()}}
     assert mapper.initial_hr_properties() == {"HR 결정": {"select": {"name": "미검토"}}}
-    assert set(mapper.selection_properties(False, "v", lambda: NOW)) == schema.SELECTION
+    assert set(mapper.selection_properties(False, lambda: NOW)) == schema.SELECTION
     salary = request.card.result.salary
     assert str(salary.high) not in str(auto)  # no band amounts in properties
 
 
 async def test_markdown_becomes_a_limited_set_of_blocks():
     blocks = markdown_to_blocks(
-        "## 제목\n\n| 기준 | 사유 |\n|---|---|\n| C1 | a \\| b |\n- **굵게** 보통\n> 인용\n문단\n"
+        "# 카드\n## 제목\n\n| 기준 | 사유 |\n|---|---|\n| C1 | a \\| b |\n- **굵게** 보통 \\| 끝\n> 인용\n문단\n"
         + "x" * 4500
     )
     kinds = [b["type"] for b in blocks]
     assert kinds == [
+        "heading_1",
         "heading_2",
         "table",
         "bulleted_list_item",
@@ -118,30 +119,35 @@ async def test_markdown_becomes_a_limited_set_of_blocks():
         "paragraph",
         "paragraph",
     ]
-    rows = blocks[1]["table"]["children"]
+    rows = blocks[2]["table"]["children"]
     assert [c[0]["text"]["content"] for c in rows[1]["table_row"]["cells"]] == [
         "C1",
         "a | b",
     ]
-    bullet = blocks[2]["bulleted_list_item"]["rich_text"]
+    bullet = blocks[3]["bulleted_list_item"]["rich_text"]
     assert bullet[0] == {
         "type": "text",
         "text": {"content": "굵게"},
         "annotations": {"bold": True},
     }
+    assert bullet[1]["text"]["content"] == " 보통 | 끝"  # escaped pipe restored
     assert [
         len(t["text"]["content"]) for t in blocks[-1]["paragraph"]["rich_text"]
     ] == [2000, 2000, 500]
 
 
-async def test_the_interim_body_converts_with_its_eight_sections():
+async def test_the_common_card_body_converts_with_its_eight_sections():
     blocks = mapper.automatic_blocks(await sample_request())
+    assert blocks[0]["type"] == "heading_1"
     headings = [
         b["heading_2"]["rich_text"][0]["text"]["content"]
         for b in blocks
         if b["type"] == "heading_2"
     ]
-    assert [h[:3] for h in headings[1:]] == [f"0{n}." for n in range(1, 9)]
+    assert [h[:3] for h in headings] == [f"0{n}." for n in range(1, 9)]
+    allowed = {"heading_1", "heading_2", "heading_3", "paragraph"}
+    allowed |= {"bulleted_list_item", "quote", "table"}
+    assert {b["type"] for b in blocks} <= allowed
 
 
 # ── schema ──────────────────────────────────────────────
@@ -149,7 +155,7 @@ async def test_the_interim_body_converts_with_its_eight_sections():
 
 async def test_schema_diff_and_additive_plan():
     diff = schema.compare({"이름": {"type": "title", "title": {}}})
-    assert len(diff.missing) == 15 and diff.appliable and not diff.ok
+    assert len(diff.missing) == 14 and diff.appliable and not diff.ok
     payload = schema.update_payload(diff)["properties"]
     assert set(payload) == set(diff.missing)
     assert payload["HR 결정"] == {
@@ -227,7 +233,7 @@ async def test_create_then_update_rewrites_only_the_automatic_region():
     )
     page["children"].append(memo)
 
-    newer = await sample_request(revision=2, questions=[])
+    newer = await sample_request(questions=[])
     await w.update(
         ref["page_id"],
         mapper.automatic_properties(newer, lambda: NOW),
@@ -238,7 +244,10 @@ async def test_create_then_update_rewrites_only_the_automatic_region():
     texts = notion.body_texts(ref["page_id"])
     assert texts.count(("heading_2", mapper.ANCHOR)) == 1
     assert ("paragraph", "HR 메모 본문") == texts[-1]
-    assert any(t == ("bulleted_list_item", "생성된 질문 없음") for t in texts)
+    assert texts.count(("bulleted_list_item", "없음")) == 2  # no questions
+    assert page["properties"]["자동 내용 해시"]["rich_text"][0]["text"]["content"] == (
+        newer.content_hash
+    )
     # The rewrite is repeatable (a half-done update heals on the next one).
     await w.update(
         ref["page_id"],
@@ -273,9 +282,11 @@ async def test_a_changed_layout_and_duplicate_keys_are_reported_not_fixed():
     notion.pages[ref["page_id"]]["children"].pop(0)  # someone deleted the anchor
     with pytest.raises(NotionAPIError, match="card_layout_changed"):
         await w.update(ref["page_id"], props, [])
-    await w.create(props, [])  # a second page with the same key
+    await w.create(props, [])  # a second page for the same batch and application
     with pytest.raises(NotionAPIError, match="duplicate_cards"):
-        await w.find("b1:A")
+        await w.find("b1", "A")
+    with pytest.raises(NotionAPIError, match="duplicate_cards"):
+        await w.list_batch("b1")
     assert len(notion.pages) == 2
 
 
@@ -316,7 +327,7 @@ async def test_card_write_tools_exist_only_when_enabled():
         assert CHECK_CARD_SCHEMA in names and not names & CARD_WRITE_TOOLS
         gateway = NotionMCPCardGateway(URL, MCP_TOKEN, transport=transport)
         with pytest.raises((BoundaryError, MCPCallError)):
-            await gateway.find("b1:A")
+            await gateway.find("b1", "A")
     assert {r.method for r in notion.requests} <= {"GET"}
 
 
@@ -326,8 +337,7 @@ async def test_publishing_end_to_end_through_mcp_on_a_fake_database():
         gateway = NotionMCPCardGateway(
             URL, MCP_TOKEN, transport=transport, clock=lambda: NOW
         )
-        records = InMemoryPublishRecordStore("dev")
-        service = CardPublishingService(gateway, records, lease=timedelta(minutes=5))
+        service = CardPublishingService(gateway)
         request = await sample_request()
         created = await service.publish(request)
         assert created.action == "created" and len(notion.pages) == 1
@@ -335,15 +345,13 @@ async def test_publishing_end_to_end_through_mcp_on_a_fake_database():
         page = notion.pages[created.page_id]
         page["properties"]["HR 결정"] = {"select": {"name": "보류"}}
 
-        newer = await sample_request(revision=2, questions=[])
+        newer = await sample_request(questions=[])
         assert (await service.publish(newer)).action == "updated"
         assert page["properties"]["HR 결정"] == {"select": {"name": "보류"}}
 
         from job_matching.application.cards.models import SelectionSyncRequest
 
-        sync = SelectionSyncRequest(
-            batch_id="b1", selection_version="v2@x", selected=[], revision=3
-        )
+        sync = SelectionSyncRequest(batch_id="b1", selected=[])
         result = await service.reconcile_selection(sync)
         assert [c.selected for c in result.changed] == [False]
         assert page["properties"]["현재 선별"] == {"checkbox": False}
@@ -356,15 +364,15 @@ async def test_a_lost_create_response_is_recovered_through_mcp():
         gateway = NotionMCPCardGateway(
             URL, MCP_TOKEN, transport=transport, clock=lambda: NOW
         )
-        service = CardPublishingService(
-            gateway, InMemoryPublishRecordStore("dev"), lease=timedelta(minutes=5)
-        )
+        service = CardPublishingService(gateway)
         request = await sample_request()
         # The page is made but the body append fails: the call errors after creation.
         notion.fail[("PATCH", r"/v1/blocks/\w+/children")] = [500]
         with pytest.raises(MCPCallError):
             await service.publish(request)
         assert len(notion.pages) == 1
+        hash_prop = next(iter(notion.pages.values()))["properties"]["자동 내용 해시"]
+        assert hash_prop["rich_text"] == []  # empty hash: not current
         result = await service.publish(request)
         assert result.action == "updated" and len(notion.pages) == 1
         texts = notion.body_texts(result.page_id)

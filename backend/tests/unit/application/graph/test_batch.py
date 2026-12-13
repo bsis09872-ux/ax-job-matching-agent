@@ -39,6 +39,10 @@ def batch_world() -> s.World:
 
 APPS = [s.application(i) for i in "ABCD"]
 
+# Section 07 lines of the common renderer (card design v3 §4-2).
+OK_SALARY = "참고 레벨 L3"
+FAILED_SALARY = "보상 참고를 조회하지 못했다"
+
 
 async def start(w: s.World, saver=None, apps=APPS, batch_id="b1", concurrency=2):
     saver = saver or s.memory_saver()
@@ -74,9 +78,9 @@ async def test_batch_ranks_selects_and_publishes_the_selected():
     assert out["cards"]["A"] == page["url"]
     card = page["card"]
     assert card.batch_id == "b1" and card.questions
-    assert page["selected"] is True and page["key"] == "b1:A"
+    assert page["selected"] is True and page["batch"] == "b1"
     assert "## 07. 보상 참고" in page["markdown"] and "5000" not in page["markdown"]
-    assert card.selection_version == f"fixture-0@{out['results_version']}"
+    assert card.selection_version == "fixture-0"  # the selection policy version
     statuses = {r.application_id: r.salary_status for r in out["results"]}
     assert statuses == {
         "A": "success",
@@ -213,9 +217,8 @@ async def test_salary_refresh_updates_only_the_reference_and_cards():
     page = w.gateway.by_app("A")
     assert page["card"].result.salary.level == "L3"
     assert page["hash"] != old_hash and page["hr_decision"] == "면접 진행"
-    assert "보상 참고 조회 완료" in page["markdown"] and "7000" not in page["markdown"]
+    assert OK_SALARY in page["markdown"] and "7000" not in page["markdown"]
     assert len(w.gateway.pages) == 2
-    assert after["card_revision"] == 2
 
     # Nothing left to refresh: a second call does nothing.
     assert await refresh(graph, w, retry) == {}
@@ -355,14 +358,14 @@ async def test_salary_refresh_saves_the_lookup_before_publishing():
         "ABD", "success"
     )  # the lookups survived the crash
     assert snapshot.next  # publishing is still pending on the thread
-    assert "보상 참고 조회 실패" in w.gateway.by_app("A")["markdown"]
+    assert FAILED_SALARY in w.gateway.by_app("A")["markdown"]
 
     w.gateway.update = update
     lookups = w.salary.calls
     out = await resume_batch(graph, s.bundle(), "b1")
     assert w.salary.calls == lookups  # nothing is looked up again
-    assert "보상 참고 조회 완료" in w.gateway.by_app("A")["markdown"]
-    assert out["card_revision"] == 2 and not out.get("system_issues")
+    assert OK_SALARY in w.gateway.by_app("A")["markdown"]
+    assert not out.get("system_issues")
 
 
 async def test_a_card_update_failing_in_refresh_is_redone_by_retry_publishing():
@@ -374,11 +377,11 @@ async def test_a_card_update_failing_in_refresh_is_redone_by_retry_publishing():
     state = (await graph.aget_state(THREAD)).values
     details = [i.detail for i in state["system_issues"]]
     assert "D: 카드 발행 실패 (ConnectionError)" in details
-    assert "보상 참고 조회 실패" in w.gateway.by_app("D")["markdown"]
+    assert FAILED_SALARY in w.gateway.by_app("D")["markdown"]
 
     w.gateway.fail = set()
     await retry_publishing(graph, s.bundle(), "b1")
-    assert "보상 참고 조회 완료" in w.gateway.by_app("D")["markdown"]
+    assert OK_SALARY in w.gateway.by_app("D")["markdown"]
 
 
 async def test_retry_writes_only_the_missing_questions_and_updates_that_card():

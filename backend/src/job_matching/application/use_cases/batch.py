@@ -183,8 +183,8 @@ async def refresh_salary(
     selection, results_version and policy versions stay as they are.
 
     The checkpoint is written first; cards follow from it through the graph's
-    own publishing step with a new card revision (HR entries kept, up-to-date
-    cards unchanged). A crash or a Notion failure after the write therefore
+    own publishing step (HR entries kept, cards whose body did not change are
+    left alone). A crash or a Notion failure after the write therefore
     loses no lookup: ``resume_batch`` or ``retry_publishing`` publishes from
     the saved state, and a card never shows a reference the state lacks.
     Returns the new status of each retried applicant.
@@ -232,10 +232,7 @@ async def refresh_salary(
         # as_node="reconcile": the write follows the graph's last step, so nothing re-runs.
         await graph.aupdate_state(config, update, as_node="reconcile")
         return changed
-    update |= {
-        "results": refreshed,
-        "card_revision": state.get("card_revision", 0) + 1,
-    }
+    update["results"] = refreshed
     # as_node="questions": the next step is dispatch_cards, so the saved state is
     # published by the graph; until then the thread shows that step as pending.
     await graph.aupdate_state(config, update, as_node="questions")
