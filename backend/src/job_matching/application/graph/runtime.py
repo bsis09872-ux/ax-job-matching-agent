@@ -20,6 +20,7 @@ from job_matching.application.contracts import (
     PIIMasker,
     QuestionWriter,
 )
+from job_matching.application.graph.exploration import GraphExploration
 from job_matching.application.ports import SalaryReference
 from job_matching.domain.state import Evaluator
 
@@ -62,6 +63,9 @@ class GraphDeps:
     questions: QuestionWriter
     publisher: CardPublisher
     sleep: Callable[[float], Awaitable[None]] = field(default=asyncio.sleep)
+    # Deep Agent evidence exploration. None (default): not connected, and the
+    # consensus subgraph is built exactly as without it. Only wiring builds one.
+    exploration: GraphExploration | None = None
 
     def __post_init__(self) -> None:
         if set(self.evaluators) != {"Tech Lead", "HR Agent"}:

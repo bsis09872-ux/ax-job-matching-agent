@@ -292,6 +292,26 @@ def test_missing_settings_stop_before_any_external_call(
     assert opened == [] and model.seen == []
 
 
+def test_enabled_deep_agent_stops_before_any_external_call(
+    edges, tmp_path, monkeypatch, capsys
+):
+    model, parser, opened = edges
+    monkeypatch.setenv("JOB_MATCHING_DEEP_AGENT_ENABLED", "true")
+    monkeypatch.setenv("JOB_MATCHING_PROMPT_EXPLORER", "fake-explorer")
+    argv = [
+        "run",
+        "--applications",
+        str(applications_file(tmp_path)),
+        "--cards-dir",
+        str(tmp_path / "c"),
+        *RUN,
+    ]
+    assert evaluate.main(argv, env_file=None) == 1
+    err = capsys.readouterr().err
+    assert "JOB_MATCHING_DEEP_AGENT_ENABLED" in err and "exploration settings" in err
+    assert opened == [] and model.seen == []
+
+
 def test_unregistered_prompt_stops_before_any_document_is_opened(
     edges, tmp_path, monkeypatch, capsys
 ):

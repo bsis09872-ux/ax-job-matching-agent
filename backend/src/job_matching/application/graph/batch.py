@@ -31,6 +31,8 @@ from job_matching.application.cards.models import (
 )
 from job_matching.application.cards.publishing import prepare_request
 from job_matching.application.graph.applicant import build_applicant_graph
+from job_matching.application.graph.consensus import batch_key
+from job_matching.application.graph.exploration import ExplorationRecord
 from job_matching.application.graph.runtime import (
     GraphDeps,
     GraphSettings,
@@ -130,7 +132,28 @@ def build_batch_graph(
             for a in apps
         ]
 
+    async def recorded_explorations(config) -> list[ExplorationRecord]:
+        """Exploration records already in this batch's checkpoints.
+
+        Applicants explore only while the applicant step is pending, so the
+        records are in the applicant subgraphs of that step: finished ones and
+        those that stopped mid-way alike. A resumed batch continues its quota
+        from them instead of starting from zero.
+        """
+        thread_id = batch_key(config)
+        if checkpointer is None or thread_id is None:
+            return []
+        snapshot = await compiled.aget_state(
+            {"configurable": {"thread_id": thread_id}}, subgraphs=True
+        )
+        return list(_explorations_in(snapshot))
+
     async def applicant(payload: dict, config) -> dict:
+        if deps.exploration is not None:
+            # Seed this batch's quota once per process, before any applicant explores.
+            await deps.exploration.quota(
+                batch_key(config), lambda: recorded_explorations(config)
+            )
         out = await applicant_graph.ainvoke(payload, config)
         app_id = payload["application"].id
         update: dict = {"results": [out["result"]]}
@@ -262,4 +285,15 @@ def build_batch_graph(
     graph.add_conditional_edges("dispatch_cards", to_cards, ["publish", "reconcile"])
     graph.add_edge("publish", "reconcile")
     graph.add_edge("reconcile", END)
-    return graph.compile(checkpointer=checkpointer)
+    compiled = graph.compile(checkpointer=checkpointer)
+    return compiled
+
+
+def _explorations_in(snapshot) -> list[ExplorationRecord]:
+    """Every ExplorationRecord in a state snapshot and its subgraph snapshots
+    (the same record may appear more than once; the quota counts it once)."""
+    found = list((snapshot.values or {}).get("explorations", []))
+    for task in snapshot.tasks:
+        if task.state is not None and not isinstance(task.state, dict):
+            found += _explorations_in(task.state)
+    return [r for r in found if isinstance(r, ExplorationRecord)]

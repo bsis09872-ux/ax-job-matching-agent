@@ -81,6 +81,170 @@ def test_deep_agent_disabled_by_default_and_enabled_needs_adapter(monkeypatch):
         wiring.build_evidence_explorer(Settings(deep_agent_enabled=True))
 
 
+def _exploration_pieces():
+    from job_matching.application.deep_agent import ExplorationBudget
+    from job_matching.application.evidence_exploration import ExplorationSettings
+    from job_matching.application.graph.exploration import FactLabel
+
+    settings = ExplorationSettings(  # synthetic test values, not policy
+        eligible_criteria=frozenset({"C2"}),
+        triggers=frozenset({"사실 충돌"}),
+        max_linked_facts=1,
+        max_calls_per_applicant=1,
+        max_calls_per_batch=1,
+        max_batch_tokens=10,
+        call_timeout_seconds=1.0,
+        budget=ExplorationBudget(
+            max_steps=1,
+            timeout_seconds=1.0,
+            max_tokens=10,
+            allowed_tools=frozenset({"read_document"}),
+        ),
+    )
+    return settings, lambda case, item: FactLabel(kind="기술", links=("C2",))
+
+
+def test_enabled_exploration_names_every_missing_piece(monkeypatch):
+    import sys
+
+    from job_matching.shared.config import PromptNames
+
+    monkeypatch.setitem(sys.modules, "deepagents", None)  # extra not installed
+    with pytest.raises(ConfigurationError) as e:
+        wiring.build_graph_exploration(
+            names=PromptNames(), prompts=object(), model=object()
+        )
+    message = str(e.value)
+    assert "JOB_MATCHING_DEEP_AGENT_ENABLED" in message
+    for piece in (
+        "exploration settings",
+        "fact classifier",
+        "JOB_MATCHING_PROMPT_EXPLORER",
+        "deep-agents extra",
+    ):
+        assert piece in message
+
+
+@pytest.mark.parametrize("missing", ["settings", "classify", "prompt", "extra"])
+def test_enabled_exploration_never_runs_without_one_piece(monkeypatch, missing):
+    import sys
+
+    from job_matching.shared.config import PromptNames
+
+    settings, classify = _exploration_pieces()
+    factory = None if missing == "extra" else (lambda spec: None)
+    if missing == "extra":
+        monkeypatch.setitem(sys.modules, "deepagents", None)
+    with pytest.raises(ConfigurationError) as e:
+        wiring.build_graph_exploration(
+            names=PromptNames(explorer=None if missing == "prompt" else "p-explorer"),
+            prompts=object(),
+            model=object(),
+            exploration_settings=None if missing == "settings" else settings,
+            classify=None if missing == "classify" else classify,
+            agent_factory=factory,
+        )
+    expected = {
+        "settings": "exploration settings",
+        "classify": "fact classifier",
+        "prompt": "JOB_MATCHING_PROMPT_EXPLORER",
+        "extra": "deep-agents extra",
+    }
+    assert [p for p in expected.values() if p in str(e.value)] == [expected[missing]]
+
+
+def test_enabled_exploration_with_every_piece_builds_without_a_request():
+    from job_matching.application.evidence_exploration import LedgerDocuments
+    from job_matching.application.graph.exploration import GraphExploration
+    from job_matching.infrastructure.deep_agents.explorer import (
+        DeepAgentEvidenceExplorer,
+    )
+    from job_matching.shared.config import PromptNames
+
+    settings, classify = _exploration_pieces()
+
+    class Prompts:
+        def get(self, name):
+            pytest.fail("no prompt is fetched while building")
+
+    exp = wiring.build_graph_exploration(
+        names=PromptNames(explorer="p-explorer"),
+        prompts=Prompts(),
+        model=object(),
+        exploration_settings=settings,
+        classify=classify,
+        agent_factory=lambda spec: pytest.fail("no agent is built"),
+    )
+    assert isinstance(exp, GraphExploration) and exp.settings is settings
+    documents = LedgerDocuments("A", None)
+    explorer = exp.explorer_for(documents)
+    assert isinstance(explorer, DeepAgentEvidenceExplorer)
+    assert (explorer.documents, explorer.prompt_name) == (documents, "p-explorer")
+
+
+def test_explorer_prompt_is_optional_until_exploration_is_enabled(monkeypatch):
+    import asyncio
+
+    from job_matching.shared.config import PromptNames
+
+    for k, v in PROMPT_ENV.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.setenv("JOB_MATCHING_PROMPT_EXPLORER", " ")
+    names = PromptNames()
+    assert "explorer" not in names.require()
+    with pytest.raises(ConfigurationError, match="JOB_MATCHING_PROMPT_EXPLORER"):
+        names.require_explorer()
+    monkeypatch.setenv("JOB_MATCHING_PROMPT_EXPLORER", "p-explorer")
+    fetched = []
+
+    class Prompts:
+        def get(self, name):
+            fetched.append(name)
+
+    asyncio.run(wiring.require_prompts(PromptNames(), Prompts()))
+    assert "p-explorer" not in fetched
+    asyncio.run(wiring.require_prompts(PromptNames(), Prompts(), explorer=True))
+    assert fetched[-1] == "p-explorer"
+
+
+def test_enabled_evaluation_deps_stop_before_any_request(monkeypatch, tmp_path):
+    import asyncio
+
+    from job_matching.shared.config import LLMSettings, PromptNames
+
+    for k, v in {**LLM_ENV, **PROMPT_ENV}.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.setenv("JOB_MATCHING_PROMPT_EXPLORER", "p-explorer")
+    opened = []
+    monkeypatch.setattr(
+        wiring, "open_drive_document_source", lambda **k: opened.append(k)
+    )
+
+    class Prompts:
+        def get(self, name):
+            opened.append(name)
+
+    async def scenario():
+        async with wiring.open_evaluation_deps(
+            publisher=object(),
+            salary=object(),
+            prompts=Prompts(),
+            llm=LLMSettings(),
+            names=PromptNames(),
+            kordoc=kordoc_settings(tmp_path),
+            api_fallback=False,
+            deep_agent_enabled=True,
+        ):
+            pass
+
+    # No agreed source for the settings or the classifier yet: blocked, no fallback.
+    with pytest.raises(ConfigurationError) as e:
+        asyncio.run(scenario())
+    assert "exploration settings" in str(e.value)
+    assert "fact classifier" in str(e.value)
+    assert opened == []
+
+
 NOTION_DB = "11111111-2222-3333-4444-555555555555"
 NOTION_DEV = "ntn_fake_dev_token_for_tests_only"
 NOTION_PROD = "ntn_fake_prod_token_for_tests_only"
@@ -408,6 +572,7 @@ def test_evaluation_deps_assemble_production_fields(monkeypatch, tmp_path):
     assert isinstance(deps.extractor, FactExtractor)
     assert (deps.publisher, deps.salary) == (publisher, salary)
     assert set(deps.evaluators) == {"Tech Lead", "HR Agent"}
+    assert deps.exploration is None  # Deep Agent exploration off by default
 
 
 def test_tracing_is_off_by_default_and_builds_no_client(monkeypatch):

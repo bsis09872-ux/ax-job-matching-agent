@@ -12,6 +12,16 @@ support = importlib.util.module_from_spec(_spec)
 sys.modules["deep_agent_support"] = support
 _spec.loader.exec_module(support)
 
+# The graph fakes, for the graph exploration tests (also when only this folder runs).
+if "graph_support" not in sys.modules:
+    _graph = importlib.util.spec_from_file_location(
+        "graph_support",
+        Path(__file__).parents[2] / "application" / "graph" / "support.py",
+    )
+    graph_support = importlib.util.module_from_spec(_graph)
+    sys.modules["graph_support"] = graph_support
+    _graph.loader.exec_module(graph_support)
+
 
 @pytest.fixture
 def documents():

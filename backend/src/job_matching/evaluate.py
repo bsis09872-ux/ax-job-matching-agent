@@ -209,6 +209,7 @@ async def _execute(args: argparse.Namespace) -> BatchReport | None:
             names=PromptNames(),
             kordoc=KordocRuntimeSettings(),
             api_fallback=args.api_fallback,
+            deep_agent_enabled=settings.deep_agent_enabled,
         ) as deps,
         wiring.build_checkpointer(checkpoints) as saver,
     ):

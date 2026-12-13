@@ -314,7 +314,12 @@ class LLMSettings(BaseSettings):
 
 class PromptNames(BaseSettings):
     """Langfuse prompt names per model call. Names are not agreed yet, so none has
-    a default (guides/langfuse-guide.md §3): JOB_MATCHING_PROMPT_* variables."""
+    a default (guides/langfuse-guide.md §3): JOB_MATCHING_PROMPT_* variables.
+
+    ``explorer`` (Deep Agent evidence exploration) is needed only when
+    JOB_MATCHING_DEEP_AGENT_ENABLED is true, so ``require()`` leaves it out and
+    ``require_explorer()`` asks for it.
+    """
 
     model_config = SettingsConfigDict(env_prefix="JOB_MATCHING_PROMPT_", extra="ignore")
 
@@ -324,6 +329,7 @@ class PromptNames(BaseSettings):
     screening: str | None = None
     chair: str | None = None
     questions: str | None = None
+    explorer: str | None = None
 
     @field_validator(
         "extraction",
@@ -332,6 +338,7 @@ class PromptNames(BaseSettings):
         "screening",
         "chair",
         "questions",
+        "explorer",
         mode="before",
     )
     @classmethod
@@ -339,13 +346,19 @@ class PromptNames(BaseSettings):
         return _blank_to_none(value)
 
     def require(self) -> dict[str, str]:
-        values = self.model_dump()
+        """Every prompt of the evaluation graph (not the optional explorer)."""
+        values = self.model_dump(exclude={"explorer"})
         missing = [
             f"JOB_MATCHING_PROMPT_{k.upper()}" for k, v in values.items() if not v
         ]
         if missing:
             raise ConfigurationError(f"{', '.join(missing)} not set")
         return values
+
+    def require_explorer(self) -> str:
+        if not self.explorer:
+            raise ConfigurationError("JOB_MATCHING_PROMPT_EXPLORER not set")
+        return self.explorer
 
 
 class KordocRuntimeSettings(BaseSettings):
