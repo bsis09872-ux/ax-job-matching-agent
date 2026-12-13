@@ -44,6 +44,17 @@ dev = [
 requires = ["uv_build>=0.12.2,<0.13"]
 build-backend = "uv_build"
 
+[tool.uv]
+# Security floor, not new dependencies: these transitive packages dropped orjson,
+# which has unpatched critical vulnerabilities (Trail of Bits, 2026-12-10).
+# Keep resolution from going back to the orjson-using releases.
+constraint-dependencies = [
+    "langgraph-sdk>=0.4.17",
+    "langsmith>=0.16.12",
+]
+# No installed package needs orjson any more; never let one bring it back.
+exclude-dependencies = ["orjson"]
+
 [tool.uv.build-backend]
 module-name = "job_matching"
 module-root = "backend/src"
