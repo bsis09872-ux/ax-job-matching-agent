@@ -11,8 +11,8 @@ Status (see guides/architecture-guide.md §7):
 - PIIMasker: masking method undecided.
 - EvidenceExtractor: fact extraction node (WBS 3.2), prompt owner undecided.
 - EvaluatorAgent: evaluation nodes (WBS 3.3, 영민), request fields proposed here.
-- ConflictReviewer: Screening / Chair nodes (WBS 3.7), owner undecided.
-- QuestionWriter: interview questions (WBS 3.10), owner undecided.
+- ConflictReviewer: Screening / Chair nodes (WBS 3.7, 영민), shape proposed here.
+- QuestionWriter: interview questions (WBS 3.10, 영민), shape proposed here.
 - CardPublisher / CardGateway: card publishing. Rules agreed in
   lab/docs/notion-card-design.md §6 (v3); field names move to ports.py in a
   PR reviewed by both owners. The body comes from application/card.py.

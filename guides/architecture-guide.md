@@ -27,7 +27,7 @@ ax-job-matching-agent/
 │   │   │   ├── models/salary.py                 구현 (보상 재조회 정보 SalaryRetry — 상태는 domain의 salary_status)
 │   │   │   ├── cards/                           구현 (models.py, publishing.py — 발행 규칙, 본문은 card.py)
 │   │   │   ├── graph/                           구현 (batch.py, applicant.py, consensus.py, state.py, runtime.py,
-│   │   │   │                                          judges.py — 평가자, wiring 미연결)
+│   │   │   │                                          judges.py — 평가자·충돌 검토, questions.py — 예상 질문, wiring 미연결)
 │   │   │   └── use_cases/                       구현 (policies.py, batch.py)
 │   │   ├── infrastructure/
 │   │   │   ├── mcp/                             구현 (client.py, server.py, errors.py — MCP 공통)
@@ -117,7 +117,7 @@ ax-job-matching-agent/
 ```
 
 - 그래프는 domain 함수(`consensus.*`, `eval_weights.finalize`, `ranking`, `selection`)를 노드로 잇기만 한다. 판단·점수·순위·선별 로직을 새로 두지 않는다.
-- 아직 합의되지 않은 협력자(문서 수집·파서·마스킹·근거 추출·평가자·충돌 검토·질문)는 `application/contracts.py`의 임시 Protocol로 받는다. 평가자(3.3)는 `graph/judges.py`의 `Judge`가 `EvaluatorAgent`를 구현한다(모델과 프롬프트를 주입받고, wiring에는 아직 연결하지 않았다). Screening/Chair(3.7)·Deep Agent(3.9)는 연결 지점만 있고, 그래프 테스트는 Mock으로 돈다.
+- 아직 합의되지 않은 협력자(문서 수집·파서·마스킹·근거 추출·평가자·충돌 검토·질문)는 `application/contracts.py`의 임시 Protocol로 받는다. 평가자(3.3)는 `graph/judges.py`의 `Judge`가 `EvaluatorAgent`를, Screening/Chair(3.7)는 같은 파일의 `Reviewer`가 `ConflictReviewer`를, 예상 질문(3.10)은 `graph/questions.py`의 `QuestionDrafter`가 `QuestionWriter`를 구현한다(모델과 프롬프트를 주입받고, wiring에는 아직 연결하지 않았다). Deep Agent(3.9)는 연결 지점만 있고, 그래프 테스트는 Mock으로 돈다.
 - 수집 → 파싱 → 마스킹은 한 노드 안에서 끝난다. 원본 PDF와 마스킹 전 텍스트는 State와 체크포인트에 들어가지 않는다.
 - 시스템 원인은 `SystemIssue`로 남고 그 지원자는 `finalize`로 바로 간다(Unknown·0점으로 바꾸지 않음). 출력 검증·장부 검증 실패는 `output_fix_attempts`만큼 다시 요청한 뒤 시스템 원인이 된다.
 - 포트폴리오 보충 뒤에는 Unknown 기준만 합의에 다시 들어가고, 회차는 이어서 센다.
