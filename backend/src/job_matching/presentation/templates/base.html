@@ -4,9 +4,10 @@
 {% if state=='loading' %}<meta http-equiv="refresh" content="2;url={{ path }}">{% endif %}</head>
 <body>
 <script>
-const selectionKey='ax.preview.B-241.selection';
-const targets=JSON.parse(sessionStorage.getItem(selectionKey)||'null') || {'신입':3,'경력':5};
+const selectionKey='ax.preview.'+{{ signature|tojson }};
 const sizes={{ tracks|tojson }};
+const defaults={{ targets|tojson }};
+const targets={...defaults,...JSON.parse(sessionStorage.getItem(selectionKey+'.quota')||'{}')};
 </script><a class="skip" href="#main">본문 바로가기</a>
 <aside><a class="brand" href="/">AX JOB MATCHING AGENT</a>
 <nav aria-label="주 메뉴">{% for href, item in nav.items() %}<a href="{{ href }}{% if state=='done' and href!='/batch' %}?state=done{% endif %}" {% if active==href %}aria-current="page"{% endif %}><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="{{ item[2] }}"/></svg>{{ item[1] }}</a>{% endfor %}</nav>
@@ -21,11 +22,11 @@ const sizes={{ tracks|tojson }};
 <details><summary>미리보기</summary>
 <form class="row" method="get" action="{{ path }}"><label for="state" class="muted">합성 데이터</label><select id="state" name="state" aria-label="미리보기 상태">{% for key,label in states.items() %}<option value="{{ key }}" {% if state==key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select><button class="btn">적용</button></form></details><span class="team">HR</span></div>
 <header class="row"><div><h1>{{ title }}</h1>
-{% if active=='/' and state!='empty' %}<div class="context">FDE &nbsp; / &nbsp; {{ track or '신입 · 경력' }} &nbsp; · &nbsp; B-241</div>{% endif %}</div>
+{% if active=='/' and state!='empty' %}<div class="context">FDE &nbsp; / &nbsp; {{ track or '전체' }} &nbsp; · &nbsp; {{ report.batch_id }}</div>{% endif %}</div>
 {% if active=='/' and state!='empty' %}<a class="btn primary" href="/batch">＋ 배치 실행</a>{% endif %}</header>
 {% if path in ['/', '/people'] and state not in ['loading','empty','error'] %}
 <div role="navigation" class="tracks" aria-label="채용 구분">
-{% for t in ['', '신입', '경력'] %}
+{% for t in [''] + tracks.keys()|list %}
 <a href="{{ path }}?state={{ state }}&amp;track={{ t }}" data-track="{{ t }}" {% if t==track %}aria-current="true"{% endif %}>{{ t or '전체' }} <b>{{ tracks[t] if t else tracks.values()|sum }}</b></a>
 {% endfor %}</div>
 {% endif %}
@@ -45,5 +46,5 @@ for(const form of document.querySelectorAll('.toolbar form')){
 {% if state=='loading' %}<section class="panel center" role="status">데이터를 불러오고 있어요<progress aria-label="불러오는 중"></progress></section>
 {% else %}{% block content %}{% endblock %}{% endif %}</main>
 <script>
-document.querySelectorAll('main a[href^="/people"],main a[href^="/progress"],main a[href^="/batch"],main a[href^="/?"]').forEach(a=>{if(!a.hasAttribute('data-track')) keepTrack(a)});
+document.querySelectorAll('main a[href^="/people"],main a[href^="/progress"],main a[href^="/batch"],main a[href^="/?"]').forEach(a=>{if(!a.hasAttribute('data-track') && !a.hasAttribute('data-scope')) keepTrack(a)});
 </script>{% include 'live.html' %}</body></html>

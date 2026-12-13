@@ -6,21 +6,21 @@
 {% if state=='empty' %}
 <section class="panel center"><h2>평가할 지원서가 없습니다</h2><p>Google Drive 연결 상태를 확인하세요.</p><a class="btn" href="/systems?state=empty&from=batch">연동 상태 확인</a></section>
 {% elif state=='done' %}
-<section class="panel center"><h2>FDE · B-241</h2><p>48명의 평가가 완료됐습니다.</p><a class="btn primary" href="/progress?state=done">결과 확인</a> <a class="btn" href="/batch">다시 실행하기</a></section>
+<section class="panel center"><h2>FDE · {{ report.batch_id }}</h2><p>{{ rows|length }}명의 보고서를 불러왔습니다.</p><a class="btn primary" href="/progress?state=done">결과 확인</a> <a class="btn" href="/batch">다시 실행하기</a></section>
 {% else %}
 <div class="split">
 <form class="panel runform" action="/progress">
-<div class="row"><h2>평가 대상</h2><span class="badge">B-241</span></div>
+<div class="row"><h2>평가 대상</h2><span class="badge">{{ report.batch_id }}</span></div>
 <fieldset class="scope">
 <legend>실행 범위</legend>
-{% for t in ['', '신입', '경력'] %}
-<label><input type="radio" name="track" value="{{ t }}" data-size="{{ tracks[t] if t else people|length }}" {% if track==t %}checked{% endif %}>{{ t or '전체' }} <b>{{ tracks[t] if t else people|length }}명</b></label>
+{% for t in [''] + tracks.keys()|list %}
+<label><input type="radio" name="track" value="{{ t }}" data-size="{{ tracks[t] if t else rows|length }}" {% if track==t %}checked{% endif %}>{{ t or '전체' }} <b>{{ tracks[t] if t else rows|length }}명</b></label>
 {% endfor %}</fieldset>
-<div class="job"><small>{{ track or "전체" }} · 구분별 순위</small><h3>FDE</h3><strong><span id="size">{{ tracks.get(track,people|length) }}</span><small> 명</small></strong></div>
+<div class="job"><small>{{ track or "전체" }} · 구분별 순위</small><h3>FDE</h3><strong><span id="size">{{ tracks.get(track,rows|length) }}</span><small> 명</small></strong></div>
 <dl class="spec">
-<dt>지원서 위치</dt><dd>Google Drive / B-241</dd>
-<dt>평가 방식</dt><dd>지원서 기반 서류 평가</dd>
-<dt>결과</dt><dd>지원자별 평가 카드</dd>
+<dt>공고</dt><dd>{{ report.posting_id }} · {{ report.posting_version }}</dd>
+<dt>평가 방식</dt><dd>합성 보고서 재생</dd>
+<dt>결과</dt><dd>선별 대상 평가 카드</dd>
 </dl>
 {% if state=='error' %}
 <p class="notice" role="alert">Notion 연결을 복구한 후 평가를 시작할 수 있습니다.</p>
@@ -28,11 +28,11 @@
 {% else %}
 
 <fieldset class="quotas"><legend>구분별 선별 인원</legend>
-{% for group,limit in tracks.items() %}
-<label>{{ group }}<input type="number" name="{{ group }}" min="0" max="{{ limit }}" step="1" required inputmode="numeric"> / {{ limit }}명</label>
+{% for group,limit in limits.items() %}
+<label>{{ group }}<input type="number" name="{{ group }}" min="{{ 1 if limit else 0 }}" max="{{ limit }}" step="1" required inputmode="numeric"> / {{ limit }}명</label>
 {% endfor %}
 </fieldset>
-<p class="muted">각 구분의 상위 순위부터 선별합니다. 경계 순위의 동점자는 모두 포함합니다.</p>
+<p class="muted">순위가 있는 지원자만 대상입니다. 변경값은 모의 선별에만 사용합니다. 순위 제외자는 선별하지 않습니다. 경계 순위의 동점자는 모두 포함합니다.</p>
 <input type="hidden" name="run" value="start">
 <label class="confirm"><input type="checkbox" required> <span id="confirmText">평가 대상을 확인했습니다.</span></label>
 <div class="row"><small>합성 데이터로 실행하며 외부에 저장하지 않습니다.</small><button class="btn primary">평가 시작 →</button></div>
@@ -43,7 +43,7 @@
  const form=document.querySelector('.runform');
  const quotas=form.querySelectorAll('.quotas input');
  quotas.forEach(input=>{
-   input.value=targets[input.name];
+   input.value=targets[input.name] ?? 0;input.readOnly=!Number(input.max);
    input.oninput=refresh;
  });
  function refresh(){

@@ -257,3 +257,9 @@ tr:nth-child(3n) .initial{background:#fce9db;color:#904918}
 .roster .badge{font-size:11px;padding:3px}
 .only{margin-left:0}
 }
+.tablebox{overflow-x:auto}
+.tablebox table{min-width:620px}
+.tablebox tr :last-child.pick,.tablebox tr th:last-child{display:table-cell}
+.tracks{flex-wrap:wrap;max-width:100%}
+#liveInfo:not([hidden]){padding:14px;color:var(--blue);background:#eef5ff;border-radius:12px;margin:12px 0}
+[hidden]{display:none!important}
