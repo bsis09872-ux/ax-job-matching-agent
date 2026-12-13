@@ -2,6 +2,7 @@
 
 - 판: v3 · 2026-12-13 팀 합의로 확정
 - 확인 기준: 공개 main `f3b7b5b` (PR #21 병합 뒤)
+- 구현 반영: 공개 main `b70a1f0` (PR #22 병합 뒤) 의 발행 코드에 맞춰 §1 · §2 · §5 · §6 · §7 · §10 의 구현 상태를 고쳤다. 규칙이 달라진 곳은 §6 의 재선별 행 하나다. 그 밖의 확정 내용은 그대로다
 - 상태: **확정**. Notion 쓰기 구현과 DB 변경은 이 문서를 따른다. 뒤로 미룬 것은 §8 에 모았다
 - 담당: 설계 · 로직 담당 — Domain · 평가 정책 · 계산 · 카드 템플릿과 렌더러 / 그래프 · 연동 담당 — LangGraph · MCP · Notion 발행 · 웹
 - 구조와 계층 규칙은 [Architecture Guide](../../guides/architecture-guide.md) 가 기준이다
@@ -25,7 +26,7 @@ v2 는 저장소에 올리지 않은 초안이다. 그 초안을 약속 코드 (
 
 ## 1. 현재 구현 및 확정 원칙
 
-Salary MCP, Notion MCP 구현 완료. Streamable HTTP 통일. 자체 Python MCP 서버가 Notion REST API (`2025-09-03`) 를 부른다. 지금은 GET 과 `check_connection`, `describe_target` 만 있다. DEV / PROD 토큰과 접근 격리는 검증됐고, 쓰기 권한은 아직 검증하지 않았다. PostgreSQL 은 체크포인트용으로 구성됐다.
+Salary MCP, Notion MCP 구현 완료. Streamable HTTP 통일. 자체 Python MCP 서버가 Notion REST API (`2025-09-03`) 를 부른다. 기본 도구는 `check_connection` · `describe_target` · `check_card_schema` 셋이고 읽기 전용이다. 카드 발행 도구 다섯 (`find_card` · `list_batch_cards` · `create_card` · `update_card` · `set_card_selection`) 은 구현됐지만 카드 스키마를 승인하기 전이라 서버에 등록하지 않는다 (`card_writes` 를 켤 때만 등록하고, wiring 은 아직 켜지 않는다). DEV / PROD 토큰과 접근 격리는 검증됐고, 쓰기 권한은 아직 검증하지 않았다. PostgreSQL 은 체크포인트용으로 구성됐다.
 
 원칙:
 
@@ -46,7 +47,9 @@ Salary MCP, Notion MCP 구현 완료. Streamable HTTP 통일. 자체 Python MCP 
 | `domain/selection.py` | ratio / count / hiring_multiplier, 경계 동점 포함. `SelectionResult.selected` · `excluded` |
 | `application/card.py` · `card.md.j2` | 카드 렌더러와 템플릿. `render_card(card) -> str`. 테스트 7건 (`backend/tests/unit/application/test_card.py`) |
 | `application/ports.py` | `NotionWorkspace` — 읽기 전용 |
-| `infrastructure/notion/` | `rest.py` (GET 전용, 429 / 502 / 503 / 504 재시도), `server.py` · `client.py` (도구 둘) |
+| `application/contracts.py` | `CardPublisher` · `CardGateway` — 임시 계약. 규칙은 §6 이고, 필드 이름은 `ports.py` 로 옮길 때 양쪽 리뷰로 굳힌다 |
+| `application/cards/` | `publishing.py` (`CardPublishingService` — 본문 해시 · 발행 판단 · 선별 맞추기), `models.py` (요청 · 결과 타입) |
+| `infrastructure/notion/` | `rest.py` (읽기 클라이언트와 쓰기 클라이언트를 가른다. 429 는 모든 요청을, 502 / 503 / 504 는 GET · DELETE 만 다시 시도한다), `server.py` (읽기 도구 셋, 발행 도구 다섯은 `card_writes` 를 켤 때만), `client.py` (`NotionWorkspace`), `card_writer.py` · `card_gateway.py` · `mapper.py` · `schema.py` · `blocks.py` (카드 발행) |
 
 약속 코드에서 카드가 기댈 수 있는 것과 없는 것:
 
@@ -256,13 +259,13 @@ flowchart TD
   | 역슬래시를 붙인 세로줄 | 칸 안에 든 세로줄 글자 | 세로줄 글자로 되돌린다 |
 
   겹친 목록, 링크, 코드 블록, 구분선, HTML 은 쓰지 않는다. 템플릿에 새 요소를 넣을 때는 이 표와 변환기를 함께 고친다.
-- Notion API 가 Markdown 을 그대로 받는지는 공식 문서로 확인한다. 받으면 변환기 없이 넘긴다.
+- Notion API 가 Markdown 을 그대로 받는지는 공식 문서로 확인한다. 받으면 변환기 없이 넘긴다. 지금 구현은 변환기 (`infrastructure/notion/blocks.py`) 를 쓴다 — `2025-09-03` 판에는 문서화된 Markdown 요청이 없다고 보았다.
 - Notion 의 요청 한도 (글자 덩이 하나의 길이, 한 요청에 넣는 블록 수) 를 넘지 않게 나눠 보낸다. 근거가 많은 카드는 블록이 100개를 넘을 수 있다. 정확한 한도는 공식 문서로 확인한다.
 - 웹은 같은 Markdown 을 HTML 로 바꿔 보인다. 바꾸는 쪽이 HTML 이스케이프를 한다 — 원문 구절에 태그가 적혀 있을 수 있다.
 
 ## 6. C. CardPublisher 계약
 
-`NotionWorkspace` (읽기) 는 그대로 두고 쓰기 포트를 따로 둔다. 아래 규칙이 계약이고, 입력 · 반환 타입의 필드 이름은 `application/ports.py` 를 고치는 PR 에서 양쪽 리뷰로 굳힌다.
+`NotionWorkspace` (읽기) 는 그대로 두고 쓰기 포트를 따로 둔다. 아래 규칙이 계약이다. 지금 프로토콜은 임시 계약 `application/contracts.py` 에, 규칙의 구현은 `application/cards/publishing.py` (`CardPublishingService`) 에 있다. `application/ports.py` 로 옮길 때 입력 · 반환 타입의 필드 이름을 양쪽 리뷰로 굳힌다 (옮기는 때는 Architecture Guide §7 의 협의 항목이다).
 
 ```python
 class CardPublisher(Protocol):
@@ -279,10 +282,10 @@ class CardPublisher(Protocol):
 | 조건 | 동작 |
 |---|---|
 | 배치 ID + 지원서 ID 인 카드가 없다 | 새로 만든다. HR 결정은 "미검토" |
-| 있고, 본문 해시가 같다 | 아무것도 하지 않는다 |
+| 있고, 본문 해시가 같고 "현재 선별" 이 켜져 있다 | 아무것도 하지 않는다 |
 | 있고, 본문 해시가 다르다 | 본문과 자동 속성을 고친다. HR 속성은 요청에 넣지 않는다 |
 | 선별에서 빠졌다 | 카드를 지우지 않는다. "현재 선별" 만 끈다 |
-| 다시 선별됐다 | 같은 카드를 쓴다. "현재 선별" 을 켜고 본문 해시를 견준다 |
+| 다시 선별됐다 | 같은 카드를 쓴다. 본문 해시가 같아도 본문과 자동 속성을 다시 써서 "현재 선별" 을 켠다. 카드의 내용은 같고 쓰기 요청만 는다 |
 
 **버전을 따로 견주지 않는다.** 순위 · 순위 범위 · 선별 정책 판 · 평가 결과는 모두 본문에 찍히므로, 무엇이 바뀌든 해시가 달라진다.
 
@@ -300,21 +303,25 @@ class CardPublisher(Protocol):
 
 공통 스키마 정의 → 환경과 대상 확인 → 지금 스키마와 비교 → dry-run → 승인 뒤 빠진 속성만 추가 → 다시 검증. 있는 속성을 지우거나 타입을 바꾸지 않는다. select 의 선택지까지 보려면 `describe_target` 이 이름 · 타입 말고 선택지도 돌려줘야 한다.
 
-파일 구조 (발행 쪽 파일 이름은 구현 PR 에서 정한다):
+파일 구조 (PR #22 뒤):
 
 ```
 backend/src/job_matching/
   domain/                          # 고치지 않는다
   application/card.py              # 설계 · 로직 담당 — render_card
   application/card.md.j2           # 설계 · 로직 담당 — 카드 템플릿
-  application/ports.py             # CardPublisher 추가 (양쪽 리뷰)
-  application/use_cases/publish_cards.py   # 해시 · 발행 순서 · 선별 맞추기
-  infrastructure/notion/rest.py    # 쓰기 요청 추가
-  infrastructure/notion/server.py  # 발행 도구 추가
-  infrastructure/notion/client.py
+  application/contracts.py         # CardPublisher · CardGateway 임시 계약 (ports.py 로 옮길 때 양쪽 리뷰)
+  application/cards/models.py      # 발행 요청 · 결과 타입
+  application/cards/publishing.py  # 해시 · 발행 판단 · 선별 맞추기
+  infrastructure/notion/rest.py    # 읽기 클라이언트 · 쓰기 클라이언트
+  infrastructure/notion/server.py  # 읽기 도구 셋 · 발행 도구 다섯 (card_writes 를 켤 때만)
+  infrastructure/notion/client.py  # NotionWorkspace (읽기)
+  infrastructure/notion/card_writer.py    # 서버 쪽 쓰기 — 자동 속성만, 해시는 마지막에
+  infrastructure/notion/card_gateway.py   # CardGateway 구현 (MCP 클라이언트)
+  infrastructure/notion/mapper.py  # 발행 요청 → 속성 · 블록
   infrastructure/notion/schema.py  # 속성 15개의 정의 · 비교
   infrastructure/notion/blocks.py  # Markdown → 블록 (§5 의 일곱 요소)
-  wiring.py
+  wiring.py                        # 발행은 아직 연결하지 않았다
 ```
 
 DEV 에서 합성 데이터로 볼 것: 스키마 적용과 재적용, 생성, 같은 카드 다시 발행 (변화 없음), 본문 변경, HR 값 보존, 선별 제외와 재포함, 생성 응답 유실 뒤 재시도, 일부 실패, 스키마 불일치, DEV / PROD 격리, 카드에 금액과 보충 내역이 없는지. DEV 를 통과한 뒤 따로 승인받아 PROD 에 적용한다.
@@ -322,7 +329,7 @@ DEV 에서 합성 데이터로 볼 것: 스키마 적용과 재적용, 생성, �
 진행 순서:
 
 1. 설계 · 로직 담당 — 카드 렌더러 · 템플릿 · 테스트 (끝남. `cards` 주석은 PR #20 에 들어갔다).
-2. 그래프 · 연동 담당 — `CardPublisher` 포트 · MCP 도구 · REST 쓰기 · 블록 변환 · 스키마 초기화.
+2. 그래프 · 연동 담당 — `CardPublisher` 포트 · MCP 도구 · REST 쓰기 · 블록 변환 · 스키마 초기화 (구현은 PR #22 에 들어갔다. wiring 연결과 `ports.py` 이관이 남았다).
 3. 함께 — DEV 검증.
 
 ## 8. 확정한 것과 뒤로 미룬 것
@@ -352,6 +359,8 @@ DEV 에서 합성 데이터로 볼 것: 스키마 적용과 재적용, 생성, �
 
 ## 9. 구현 요청문 (발행 쪽 코딩 에이전트용)
 
+요청할 때의 글 그대로 둔다. 이 요청으로 만든 발행 구현은 PR #22 에 들어갔고, 지금 파일의 자리는 §2 · §7 을 본다.
+
 > 최신 main, AGENTS.md, CONTRIBUTING.md, guides/ 를 확인하고 이 설계서를 기준으로 Notion 카드 발행의 구현 계획을 쓴다. 승인 전에는 코드 수정 · 커밋 · 푸시 · PR 생성 · DB 쓰기를 하지 않는다.
 >
 > 카드 본문은 이미 있는 `application/card.py` 의 `render_card(card)` 가 만든다. 렌더러 · 템플릿 (`card.md.j2`) · `domain/` 은 고치지 않는다. 본문을 바꿔야 하면 멈추고 담당자에게 알린다. 본문을 만드는 데 LLM 을 부르지 않는다.
@@ -371,5 +380,6 @@ DEV 에서 합성 데이터로 볼 것: 스키마 적용과 재적용, 생성, �
 ## 10. 검증 범위
 
 - 확인한 것: 공개 main 의 관련 소스, 스키마 문서, 통합 설계와의 대조. 카드 렌더러는 테스트 7건 (여덟 묶음의 순서 · 요약 규칙 · 사실이 한 번씩 인용되는지 · 판정 문구와 가산 표시가 없는지 · 보상은 조회 상태별 한 줄 · 질문이 없을 때 · 서류의 글이 표와 제목을 깨지 못하는지) 이 통과한다. 팀 main 의 계층 검사는 application 의 Jinja2 사용을 막지 않는다.
-- 확인하지 않은 것: Notion 쓰기 권한, Markdown 을 그대로 받는지, 요청 한도의 정확한 값, View 자동화. 포트의 입력 · 반환 타입은 구현 PR 에서 굳힌다.
+- 확인하지 않은 것: Notion 쓰기 권한, Markdown 을 그대로 받는지, 요청 한도의 정확한 값, View 자동화. 포트의 입력 · 반환 타입은 `ports.py` 로 옮길 때 굳힌다.
+- 구현 반영 (2026-12-13): 공개 main `b70a1f0` 의 `application/contracts.py` · `application/cards/` · `infrastructure/notion/` 을 읽고 맞췄다. 발행 코드는 단위 테스트로만 확인했고, DEV Notion 에 실제로 쓰는 검증은 하지 않았다.
 - 이 문서를 쓰면서 팀 저장소의 코드와 Notion DB 는 바꾸지 않았다.
