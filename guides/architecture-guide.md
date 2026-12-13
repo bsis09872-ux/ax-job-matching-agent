@@ -40,7 +40,8 @@ ax-job-matching-agent/
 │   │   │   ├── private/policy_loader.py         구현
 │   │   │   ├── langfuse/prompts.py              구현 (tracing 예정)
 │   │   │   ├── deep_agents/null_explorer.py     구현 (SDK 어댑터 예정)
-│   │   │   └── parsers/ llm/ persistence/       예정
+│   │   │   ├── parsers/kordoc_parser.py         구현 (KorDoc PDF 파서, wiring 미연결, 출력 형식 미결)
+│   │   │   └── llm/ persistence/                예정
 │   │   ├── presentation/                        예정 (api/, web/, templates/, static/)
 │   │   ├── shared/                              구현 (config.py, errors.py, aio.py)
 │   │   ├── wiring.py                            구현
@@ -182,7 +183,8 @@ ax-job-matching-agent/
 | `NotionWorkspace.check_connection() -> NotionStatus`, `.describe_target() -> dict[str, str]` | `infrastructure/notion/client.NotionMCPClient` | 구현 (읽기 전용) |
 | 카드 발행(`CardPublisher`) | `application/cards/publishing.CardPublishingService` + `infrastructure/notion/card_gateway.NotionMCPCardGateway` | 구현, wiring 미연결 (계약은 [Notion Card Design](../lab/docs/notion-card-design.md) §6. 지금은 임시 계약 `application/contracts.py`에 있고 `ports.py` 이관은 §7) |
 | 문서 수집(`DocumentSource.fetch(ref) -> bytes`, 임시 계약 `application/contracts.py`) | `infrastructure/drive/source.DriveDocumentSource` | 구현, wiring 미연결 (아래 Google Drive MCP) |
-| 문서 파서·tracing | — | 예정 (해당 기능 PR에서 포트 추가) |
+| 문서 파서(`DocumentParser.parse(data, kind) -> str`, 임시 계약 `application/contracts.py`) | `infrastructure/parsers/kordoc_parser.KordocParser` | 구현, wiring 미연결 (출력 형식·OCR·제한 시간 미결, [KorDoc Parser Guide](kordoc-parser-guide.md)) |
+| tracing | — | 예정 (해당 기능 PR에서 포트 추가) |
 | 체크포인트 (포트 없음, LangGraph `BaseCheckpointSaver`) | `InMemorySaver` / `infrastructure/checkpoint/postgres` (`AsyncPostgresSaver`) | 구현 (아래 체크포인트) |
 
 **정책 (Public/Private)**

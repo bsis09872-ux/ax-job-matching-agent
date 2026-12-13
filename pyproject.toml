@@ -27,6 +27,9 @@ dependencies = [
     "tenacity>=9.2.1",
     "langgraph-checkpoint-postgres>=3.3.0",
     "psycopg[binary,pool]>=3.3.10",
+    # KorDoc Python SDK (no dependencies). Runtime also needs Node.js 20+ and the
+    # npm `kordoc` engine, which uv does not install (guides/kordoc-parser-guide.md).
+    "kordoc>=0.2.1",
 ]
 
 [dependency-groups]

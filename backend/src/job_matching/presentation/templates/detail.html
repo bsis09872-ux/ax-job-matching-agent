@@ -1,0 +1,51 @@
+{% extends 'base.html' %}
+{% from 'card.html' import document %}
+{% block content %}
+<div class="overview dossier">
+<div class="row"><a id="back" href="/people{{ '?state=done' if state=='done' }}">‹ 지원자 목록</a><span class="muted">B-241 · FDE · {{ person.track }}</span></div>
+<script>
+const back=document.querySelector('#back'), from=new URLSearchParams(location.search);
+const target=new URL(back.href);
+for(const key of ['q','status','track','selected']) if(from.has(key)) target.searchParams.set(key,from.get(key));
+back.href=target;
+</script>
+{% if state=='error' %}<section class="panel"><h2 role="alert">카드를 불러오지 못했어요</h2><a href="{{ path }}?state=loading">다시 시도 →</a></section>
+{% elif state=='empty' %}<section class="panel"><h2>평가 카드가 없어요</h2></section>
+{% elif card %}
+{% set result=card.result %}
+{% set score=result.score %}
+<section class="panel">
+<div class="row"><div class="identity"><span class="initial" aria-hidden="true">{{ person.name[0] }}</span><div><h2>{{ person.name }}</h2><small>{{ card.application.id }} · {{ result.track }}</small></div></div><span class="badge green">평가 완료</span></div>
+<dl class="numbers">
+{% for label,value in [('대표 점수',score.value),('가능 범위',score.low|string ~ ' – ' ~ score.high|string),(card.rank.scope ~ ' 순위',card.rank.rank|string ~ '위'),('기준 확인율','%g%%'|format(score.coverage))] %}
+<div><dt>{{ label }}</dt><dd>{{ value }}</dd></div>
+{% endfor %}
+</dl>
+<p class="muted">기준 확인율은 등급이 확정된 기준의 가중치 비중입니다. 추가 확인이 필요한 기준은 가능 범위에만 반영됩니다.</p>
+</section>
+<div class="split">
+<section class="panel criteria"><h2>기준별 평가 근거</h2>
+{% for key,r in result.criteria.items() %}
+<details>
+<summary><span class="code">{{ key }}</span>{{ labels[key] }}<span class="badge {{ 'waiting' if r.grade is none }}">{{ r.grade|string ~ '등급' if r.grade is not none else '추가 확인' }}</span></summary>
+<div class="reason"><b>{{ r.owner }} · {{ '미확인' if r.status=='unknown' else r.status }}</b>
+<p>{{ r.rationale }}</p>
+{% for f in result.facts if f.id in r.evidence_ids %}
+<blockquote>{{ f.quote }}<footer>{{ f.id }} · {{ f.source }} · {{ f.kind }}</footer></blockquote>
+{% else %}<span class="muted">연결된 서류 근거가 없습니다.</span>{% endfor %}</div>
+</details>
+{% endfor %}
+</section>
+<div class="overview notes">
+<section class="panel"><h2>평가 요약</h2>
+{% for key,f in highlights %}<p><span class="code">{{ key }}</span>{{ f.claim }}</p>{% endfor %}
+{% for key in score.unknown + score.unresolved %}<div class="notice">추가 확인 · {{ labels[key] }}</div>{% endfor %}
+</section>
+<section class="panel questions"><details><summary><h2>면접 질문</h2><span class="badge">{{ card.questions|length }}개</span></summary>
+{% for q in card.questions %}<div class="question"><b>{{ q.interview }} 인터뷰 · {{ labels[q.criterion_id] }}</b><p>{{ q.text }}</p><small>관련 근거 {{ q.evidence_ids|join(', ') or '없음' }}</small></div>
+{% else %}<p>등록된 질문이 없습니다.</p>{% endfor %}
+</details></section>
+</div></div>
+<section class="panel"><details><summary>평가 카드 원문</summary>{{ document(rendered) }}</details></section>
+{% else %}<section class="panel"><h2>{{ person.name }} · {{ person.status }}</h2><p>평가가 완료되면 카드를 확인할 수 있어요.</p><a href="/progress">진행 현황 보기 →</a></section>{% endif %}
+</div>{% endblock %}
