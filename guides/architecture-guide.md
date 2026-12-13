@@ -29,14 +29,16 @@ ax-job-matching-agent/
 │   │   │   ├── drive/                           구현 (google_drive.py, google_drive_mcp.py)
 │   │   │   ├── salary_mcp/                      구현 (server.py, client.py)
 │   │   │   ├── notion/                          구현 (rest.py, server.py, client.py — 읽기 전용)
+│   │   │   ├── checkpoint/postgres.py           구현 (LangGraph PostgreSQL checkpointer)
 │   │   │   ├── private/policy_loader.py         구현
 │   │   │   ├── langfuse/prompts.py              구현 (tracing 예정)
 │   │   │   ├── deep_agents/null_explorer.py     구현 (SDK 어댑터 예정)
 │   │   │   └── parsers/ llm/ persistence/       예정
 │   │   ├── presentation/                        예정 (api/, web/, templates/, static/)
-│   │   ├── shared/                              구현 (config.py, errors.py)
+│   │   ├── shared/                              구현 (config.py, errors.py, aio.py)
 │   │   ├── wiring.py                            구현
-│   │   └── mcp_servers.py                       구현 (자체 MCP 서버 진입점)
+│   │   ├── mcp_servers.py                       구현 (자체 MCP 서버 진입점)
+│   │   └── checkpoints.py                       구현 (체크포인트 테이블 관리 명령)
 │   └── tests/
 │       ├── conftest.py                          오프라인 가드
 │       ├── fixtures/policy/                     가짜 정책 값 (실제 정책 파일과 같은 이름·모양)
@@ -45,11 +47,12 @@ ax-job-matching-agent/
 ├── internal/                    Private Docs submodule (gitlink)
 ├── lab/  guides/
 ├── AGENTS.md  CLAUDE.md  CONTRIBUTING.md  README.md
+├── compose.yaml                 로컬 PostgreSQL
 └── pyproject.toml  uv.lock  ruff.toml  .python-version  .env.example  .gitignore  .gitmodules
 ```
 
 예정 폴더는 실제 코드가 들어갈 때 만든다. 빈 폴더나 형식적인 placeholder를 미리 만들지 않는다.
-`compose.yml`과 Dockerfile도 PostgreSQL이나 실행 컨테이너가 필요해지는 PR에서 추가한다.
+`compose.yaml`은 로컬 PostgreSQL만 띄운다([Local PostgreSQL Guide](local-postgres-guide.md)). Dockerfile은 실행 컨테이너가 필요해지는 PR에서 추가한다.
 
 ## 2. 계층별 책임
 
@@ -59,11 +62,12 @@ ax-job-matching-agent/
 | application | 포트(Protocol), Deep Agent 계약, LangGraph 그래프·노드·라우팅·서브그래프, 유스케이스 | domain, langgraph, langchain-core |
 | infrastructure | Drive API·MCP, Notion MCP, 보상 참고 MCP, 문서 파서, LLM 클라이언트, Deep Agents SDK, PostgreSQL checkpointer, Langfuse, 정책 로더 | domain, application.ports, 외부 SDK |
 | presentation | FastAPI REST, Jinja2 화면, 요청·응답 스키마. REST와 화면은 같은 유스케이스를 쓴다 | application, domain |
-| shared | 설정, 공통 예외 | 표준 라이브러리, pydantic-settings |
+| shared | 설정, 공통 예외, 진입점용 이벤트 루프 실행(`aio.run`) | 표준 라이브러리, pydantic-settings |
 | wiring | 설정에 따라 구현체를 골라 포트에 주입 | 전부 |
 | mcp_servers | 자체 MCP 서버 진입점. `.env`를 `override=False`로 읽고 wiring으로 앱을 만들어 실행 | wiring, shared |
+| checkpoints | 체크포인트 테이블 관리 명령(`setup`, `check`). `.env`를 `override=False`로 읽는다 | wiring, shared, infrastructure.checkpoint |
 
-의존 방향과 금지 import는 `backend/tests/test_architecture.py`가 검사한다. `wiring`과 `mcp_servers`는 조립 계층이라 어느 계층도 import하지 않는다.
+의존 방향과 금지 import는 `backend/tests/test_architecture.py`가 검사한다. `wiring`, `mcp_servers`, `checkpoints`는 조립 계층이라 어느 계층도 import하지 않는다.
 
 ## 3. 실행 흐름과 LangGraph · Deep Agents 경계
 
@@ -120,7 +124,8 @@ ax-job-matching-agent/
 | `SalaryReference.salary_band(years, base_pay) -> SalaryCheck` | `infrastructure/salary_mcp/client.SalaryMCPClient` | 구현 |
 | `NotionWorkspace.check_connection() -> NotionStatus`, `.describe_target() -> dict[str, str]` | `infrastructure/notion/client.NotionMCPClient` | 구현 (읽기 전용) |
 | 카드 발행(`CardPublisher`) | — | 예정 (카드 속성 합의 후, §7) |
-| 문서 수집·파서·tracing·checkpointer | — | 예정 (해당 기능 PR에서 포트 추가) |
+| 문서 수집·파서·tracing | — | 예정 (해당 기능 PR에서 포트 추가) |
+| 체크포인트 (포트 없음, LangGraph `BaseCheckpointSaver`) | `InMemorySaver` / `infrastructure/checkpoint/postgres` (`AsyncPostgresSaver`) | 구현 (아래 체크포인트) |
 
 **정책 (Public/Private)**
 - 정책의 **모양**은 공개 domain 모델이 정의하고 `model_validate`로 검증한다. **값**만 비공개다.
@@ -151,6 +156,15 @@ ax-job-matching-agent/
   - `NOTION_ENV`가 dev/prod 쌍 하나를 고른다. 다른 쌍으로 대체하지 않는다.
   - Notion 토큰은 Notion MCP 서버 프로세스만 갖는다. `NOTION_MCP_AUTH_TOKEN`은 integration 토큰과 달라야 한다.
   - 대상 DB의 data source는 정확히 하나여야 한다. 카드 생성·수정은 카드 속성 합의 후 추가한다.
+
+**체크포인트 (LangGraph)**
+- 별도 포트를 두지 않고 LangGraph의 `BaseCheckpointSaver`를 쓴다. `wiring.build_checkpointer`가 앱 수명 동안 열고 닫는 async context manager로 넘기고, 그래프는 받은 것을 `compile(checkpointer=...)`에 넣기만 한다. application은 `langgraph.checkpoint.postgres`와 psycopg를 import하지 않는다.
+- `JOB_MATCHING_CHECKPOINTER=memory|postgres`로 명시적으로 고른다. 미설정, `DATABASE_URL` 없는 postgres, 연결 실패, 테이블 없음·구버전은 모두 시작 단계 오류다. memory로 대체하지 않는다. memory는 프로세스가 끝나면 상태가 사라지므로 테스트와 일회성 실행용이다.
+- postgres는 psycopg 비동기 연결 풀을 쓴다(`JOB_MATCHING_DB_POOL_*`, 연결 설정 `autocommit`·`dict_row`·`prepare_threshold=0`). 오류 메시지에 연결 문자열을 담지 않는다.
+- 테이블은 앱 시작 때 만들지 않는다. `uv run python -m job_matching.checkpoints setup`이 만들거나 갱신하고(반복 실행 안전), `check`는 바꾸지 않고 확인만 한다.
+- Windows에서 psycopg 비동기 모드는 Selector 이벤트 루프가 필요하다. 진입점은 `asyncio.run` 대신 `shared.aio.run`을 쓴다.
+- 체크포인트에는 State가 그대로 저장된다. 암호화, 보관 기간, `thread_id` 규칙은 정해지지 않았다(§7).
+- 로컬 실행: [Local PostgreSQL Guide](local-postgres-guide.md). 클라우드 DB는 아직 쓰지 않는다.
 
 **프롬프트 (Langfuse)**
 - 운영 프롬프트는 Langfuse Prompt Management에만 있다. 저장소에 `prompts/` 폴더나 대체 문구를 두지 않는다.
@@ -214,5 +228,6 @@ ax-job-matching-agent/
 - 루브릭 문구(등급 설명·기준 정의)의 자리와 `rubric_version`의 관계
 - 트랙 분류 기준 — 지금은 접수 때 들어온 값을 그대로 쓴다
 - 가능 점수 범위가 겹칠 때의 선별 처리, 검토 필요 기준을 범위에 넣는 방식
+- 체크포인트 암호화와 보관 기간, `thread_id` 규칙(지원자·실행 식별), State에 원문 대신 마스킹 텍스트·참조만 둘지
 
 이 항목들은 합의 전까지 코드로 확정하지 않는다.
