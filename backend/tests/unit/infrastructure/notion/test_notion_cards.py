@@ -1,6 +1,7 @@
 """Notion card mapping, schema checks, the card writer and the card MCP tools."""
 
 import importlib.util
+import json
 import sys
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -9,6 +10,7 @@ from pathlib import Path
 import httpx2
 import pytest
 
+from job_matching.application.cards.models import SelectionSyncRequest
 from job_matching.application.cards.publishing import (
     CardPublishingService,
     prepare_request,
@@ -377,3 +379,162 @@ async def test_a_lost_create_response_is_recovered_through_mcp():
         assert result.action == "updated" and len(notion.pages) == 1
         texts = notion.body_texts(result.page_id)
         assert texts.count(("heading_2", mapper.ANCHOR)) == 1 and len(texts) > 10
+
+
+# ── publishing rules on the fake database (card design v3 §6) ──
+
+
+def _writes(requests: list[httpx2.Request]) -> list[httpx2.Request]:
+    """Requests that change Notion (a data source query is a read)."""
+    return [
+        r
+        for r in requests
+        if r.method in ("PATCH", "DELETE")
+        or (r.method == "POST" and not r.url.path.endswith("/query"))
+    ]
+
+
+async def test_an_unchanged_card_is_not_written_again():
+    notion = fake.FakeCardNotion(full_schema())
+    async with mcp(notion, card_writes=True) as (transport, _):
+        gateway = NotionMCPCardGateway(
+            URL, MCP_TOKEN, transport=transport, clock=lambda: NOW
+        )
+        service = CardPublishingService(gateway)
+        request = await sample_request()
+        await service.publish(request)
+        before = len(notion.requests)
+        result = await service.publish(request)
+    assert result.action == "unchanged" and result.content_hash == request.content_hash
+    assert not _writes(notion.requests[before:])
+
+
+async def test_one_batch_and_application_key_never_gets_a_second_page():
+    notion = fake.FakeCardNotion(full_schema())
+    async with mcp(notion, card_writes=True) as (transport, _):
+        request = await sample_request()
+        first = await CardPublishingService(
+            NotionMCPCardGateway(URL, MCP_TOKEN, transport=transport, clock=lambda: NOW)
+        ).publish(request)
+        # A fresh gateway and service (BatchState.cards lost) and a changed body.
+        again = CardPublishingService(
+            NotionMCPCardGateway(URL, MCP_TOKEN, transport=transport, clock=lambda: NOW)
+        )
+        newer = await sample_request(questions=[])
+        updated = await again.publish(newer)
+        assert (await again.publish(request)).action == "updated"
+    assert updated.action == "updated" and updated.page_id == first.page_id
+    assert len(notion.pages) == 1
+    creates = [
+        r for r in notion.requests if r.method == "POST" and r.url.path == "/v1/pages"
+    ]
+    assert len(creates) == 1
+
+
+async def test_updates_never_send_or_overwrite_hr_owned_values():
+    notion = fake.FakeCardNotion(full_schema())
+    async with mcp(notion, card_writes=True) as (transport, _):
+        service = CardPublishingService(
+            NotionMCPCardGateway(URL, MCP_TOKEN, transport=transport, clock=lambda: NOW)
+        )
+        created = await service.publish(await sample_request())
+        page = notion.pages[created.page_id]
+        # HR fills in its two properties and a memo below the HR heading.
+        decision = {"select": {"name": "면접 진행"}}
+        reason = {"rich_text": [{"text": {"content": "합성 사유"}}]}
+        page["properties"]["HR 결정"] = decision
+        page["properties"]["HR 결정 사유"] = reason
+        memo = notion._add_block(
+            {
+                "type": "paragraph",
+                "paragraph": {"rich_text": [{"text": {"content": "합성 메모"}}]},
+            }
+        )
+        page["children"].append(memo)
+        before = len(notion.requests)
+
+        assert (await service.publish(await sample_request(questions=[]))).action == (
+            "updated"
+        )
+        await service.reconcile_selection(
+            SelectionSyncRequest(batch_id="b1", selected=[])
+        )
+
+    assert page["properties"]["HR 결정"] == decision
+    assert page["properties"]["HR 결정 사유"] == reason
+    assert memo in page["children"] and notion.body_texts(created.page_id)[-1] == (
+        "paragraph",
+        "합성 메모",
+    )
+    page_writes = [
+        json.loads(r.content)
+        for r in _writes(notion.requests[before:])
+        if r.url.path.startswith("/v1/pages/")
+    ]
+    assert page_writes and all(
+        not set(body["properties"]) & schema.HR_OWNED for body in page_writes
+    )
+
+
+async def test_a_reselected_card_with_the_same_body_is_rewritten_and_selected():
+    notion = fake.FakeCardNotion(full_schema())
+    async with mcp(notion, card_writes=True) as (transport, _):
+        service = CardPublishingService(
+            NotionMCPCardGateway(URL, MCP_TOKEN, transport=transport, clock=lambda: NOW)
+        )
+        request = await sample_request()
+        created = await service.publish(request)
+        await service.reconcile_selection(
+            SelectionSyncRequest(batch_id="b1", selected=[])
+        )
+        page = notion.pages[created.page_id]
+        assert page["properties"]["현재 선별"] == {"checkbox": False}
+        result = await service.publish(request)
+    assert result.action == "updated" and result.page_id == created.page_id
+    assert page["properties"]["현재 선별"] == {"checkbox": True}
+    assert len(notion.pages) == 1
+
+
+async def test_apply_can_leave_existing_properties_untouched():
+    props = {
+        "이름": {"type": "title", "title": {}},
+        "HR 결정": {"type": "select", "select": {"options": [{"name": "미검토"}]}},
+    }
+    notion = fake.FakeCardNotion(props)
+    client = NotionWriteClient(fake.TOKEN, transport=notion.transport())
+    after = await apply_schema(
+        client, fake.DATABASE_ID, confirm=True, add_options=False
+    )
+    (patch,) = [r for r in notion.requests if r.method == "PATCH"]
+    sent = set(json.loads(patch.content)["properties"])
+    assert sent == set(schema.BY_NAME) - {"이름", "HR 결정"}
+    assert after.missing == [] and set(after.missing_options) == {"HR 결정"}
+    assert notion.properties["HR 결정"]["select"]["options"] == [{"name": "미검토"}]
+    # Nothing left to add: a second run sends no PATCH.
+    await apply_schema(client, fake.DATABASE_ID, confirm=True, add_options=False)
+    assert len([r for r in notion.requests if r.method == "PATCH"]) == 1
+
+
+async def test_apply_refuses_a_wrong_type_before_writing():
+    props = {"이름": {"type": "title", "title": {}}, "순위": {"type": "rich_text"}}
+    notion = fake.FakeCardNotion(props)
+    client = NotionWriteClient(fake.TOKEN, transport=notion.transport())
+    with pytest.raises(BoundaryError):
+        await apply_schema(client, fake.DATABASE_ID, confirm=True)
+    assert {r.method for r in notion.requests} == {"GET"}
+
+
+async def test_the_plan_lists_names_and_types_in_design_order():
+    props = full_schema()
+    props.pop("트랙")
+    props["순위"] = {"type": "rich_text", "rich_text": {}}
+    props["HR 결정"] = {"type": "select", "select": {"options": [{"name": "미검토"}]}}
+    items = schema.plan(schema.compare(props))
+    assert [(i.action, i.name, i.type) for i in items] == [
+        ("add", "트랙", "select"),
+        ("blocked", "순위", "number"),
+        ("manual", "HR 결정", "select"),
+    ]
+    assert items[0].detail == "options: 신입, 경력"
+    assert items[1].detail == "actual: rich_text"
+    assert schema.plan(schema.compare(full_schema())) == []
