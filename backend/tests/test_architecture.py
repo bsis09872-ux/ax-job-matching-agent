@@ -25,6 +25,7 @@ SDKS = (
     "httplib2",
     "httpx",
     "httpx2",
+    "kordoc",
     "langfuse",
     "mcp",
     "psycopg",
