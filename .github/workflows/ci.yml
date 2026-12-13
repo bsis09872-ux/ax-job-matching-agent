@@ -92,3 +92,37 @@ jobs:
             -v "$PWD:/repo" \
             zricethezav/gitleaks:v8.24.2 \
             git /repo --redact --exit-code 1
+
+  deep-agents-extra:
+    # Optional: not a required check. The default install (Code Quality) stays
+    # without the deep-agents extra; this job runs the tests that need the SDK.
+    name: Deep Agents extra
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Install with the deep-agents extra
+        run: uv sync --locked --extra deep-agents
+
+      - name: Run Deep Agent tests
+        # --no-sync: a plain `uv run --locked` would re-sync and drop the extra.
+        # No API key: the SDK tests use scripted models only.
+        run: >-
+          uv run --locked --no-sync pytest -q
+          backend/tests/unit/infrastructure/deep_agents
+          backend/tests/unit/application/test_deep_agent.py
+          backend/tests/unit/application/test_evidence_exploration.py
