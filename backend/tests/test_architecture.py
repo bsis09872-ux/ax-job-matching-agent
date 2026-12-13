@@ -5,7 +5,7 @@ application/     ports, use cases, graph: no infrastructure, presentation, SDKs
 infrastructure/  adapters: may use application ports and domain, not graph or UI
 presentation/    may use application and domain, never infrastructure directly
 shared/          settings and errors only
-wiring, mcp_servers  composition roots: no layer may import them
+wiring, mcp_servers, checkpoints  composition roots: no layer may import them
 """
 
 import ast
@@ -28,6 +28,7 @@ SDKS = (
     "langfuse",
     "mcp",
     "psycopg",
+    "psycopg_pool",
     "starlette",
 )
 FRAMEWORKS = ("langchain", "langchain_core", "langgraph")
@@ -46,12 +47,22 @@ RULES = {
             "wiring",
             "main",
             "mcp_servers",
+            "checkpoints",
         )
     ),
+    # The graph receives a checkpointer from wiring; it never opens one itself.
     "application": SDKS
+    + ("langgraph.checkpoint.postgres",)
     + tuple(
         f"{OWN}.{layer}"
-        for layer in ("infrastructure", "presentation", "wiring", "main", "mcp_servers")
+        for layer in (
+            "infrastructure",
+            "presentation",
+            "wiring",
+            "main",
+            "mcp_servers",
+            "checkpoints",
+        )
     ),
     "infrastructure": (
         f"{OWN}.application.use_cases",
@@ -60,11 +71,13 @@ RULES = {
         f"{OWN}.wiring",
         f"{OWN}.main",
         f"{OWN}.mcp_servers",
+        f"{OWN}.checkpoints",
     ),
     "presentation": (
         f"{OWN}.infrastructure",
         f"{OWN}.wiring",
         f"{OWN}.mcp_servers",
+        f"{OWN}.checkpoints",
     ),
     "shared": tuple(
         f"{OWN}.{layer}"
@@ -75,6 +88,7 @@ RULES = {
             "presentation",
             "wiring",
             "mcp_servers",
+            "checkpoints",
         )
     ),
 }
@@ -121,3 +135,7 @@ def test_rules_detect_a_violation():
     assert forbidden(f"{OWN}.infrastructure.drive", RULES["application"])
     assert not forbidden(f"{OWN}.application.ports", RULES["infrastructure"])
     assert all(forbidden(f"{OWN}.mcp_servers", rules) for rules in RULES.values())
+    assert all(forbidden(f"{OWN}.checkpoints", rules) for rules in RULES.values())
+    assert forbidden("psycopg_pool", RULES["application"])
+    assert forbidden("langgraph.checkpoint.postgres.aio", RULES["application"])
+    assert not forbidden("langgraph.checkpoint.base", RULES["application"])

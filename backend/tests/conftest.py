@@ -1,4 +1,10 @@
-"""Offline tests never consume process credentials or open network sockets."""
+"""Offline tests never consume process credentials or open network sockets.
+
+The socket guard covers Python sockets only. psycopg connects through libpq, which
+opens its own sockets, so the database variables are cleared as well. Tests that
+need a real PostgreSQL read JOB_MATCHING_TEST_DATABASE_URL as their explicit
+opt-in; it is deliberately not cleared here.
+"""
 
 import socket
 import threading
@@ -62,5 +68,14 @@ def offline_environment(monkeypatch):
         "SALARY_MCP_AUTH_TOKEN",
         "SALARY_MCP_ALLOWED_HOSTS",
         "LANGFUSE_SECRET_KEY",
+        "DATABASE_URL",
+        "POSTGRES_USER",
+        "POSTGRES_PASSWORD",
+        "POSTGRES_DB",
+        "POSTGRES_PORT",
+        "JOB_MATCHING_CHECKPOINTER",
+        "JOB_MATCHING_DB_POOL_MIN_SIZE",
+        "JOB_MATCHING_DB_POOL_MAX_SIZE",
+        "JOB_MATCHING_DB_POOL_TIMEOUT_SECONDS",
     ):
         monkeypatch.delenv(key, raising=False)
