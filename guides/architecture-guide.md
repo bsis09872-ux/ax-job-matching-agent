@@ -126,7 +126,7 @@ ax-job-matching-agent/
 | `EvidenceExplorer.explore(request) -> EvidenceFindings` | `NullEvidenceExplorer` / Deep Agents 어댑터 | Null 구현, 어댑터 예정 |
 | `SalaryReference.salary_band(years, base_pay) -> SalaryCheck` | `infrastructure/salary_mcp/client.SalaryMCPClient` | 구현 |
 | `NotionWorkspace.check_connection() -> NotionStatus`, `.describe_target() -> dict[str, str]` | `infrastructure/notion/client.NotionMCPClient` | 구현 (읽기 전용) |
-| 카드 발행(`CardPublisher`) | — | 예정 (카드 속성 합의 후, §7) |
+| 카드 발행(`CardPublisher`) | — | 예정 (계약은 [Notion Card Design](../lab/docs/notion-card-design.md) §6) |
 | 문서 수집·파서·tracing | — | 예정 (해당 기능 PR에서 포트 추가) |
 | 체크포인트 (포트 없음, LangGraph `BaseCheckpointSaver`) | `InMemorySaver` / `infrastructure/checkpoint/postgres` (`AsyncPostgresSaver`) | 구현 (아래 체크포인트) |
 
@@ -158,7 +158,7 @@ ax-job-matching-agent/
 - Notion: 도구는 `check_connection`, `describe_target` 두 개이고 읽기 전용이다(REST는 GET만, `Notion-Version: 2025-09-03`, data source API).
   - `NOTION_ENV`가 dev/prod 쌍 하나를 고른다. 다른 쌍으로 대체하지 않는다.
   - Notion 토큰은 Notion MCP 서버 프로세스만 갖는다. `NOTION_MCP_AUTH_TOKEN`은 integration 토큰과 달라야 한다.
-  - 대상 DB의 data source는 정확히 하나여야 한다. 카드 생성·수정은 카드 속성 합의 후 추가한다.
+  - 대상 DB의 data source는 정확히 하나여야 한다. 카드 생성·수정은 [Notion Card Design](../lab/docs/notion-card-design.md)을 따라 추가한다 (예정).
 
 **체크포인트 (LangGraph)**
 - 별도 포트를 두지 않고 LangGraph의 `BaseCheckpointSaver`를 쓴다. `wiring.build_checkpointer`가 앱 수명 동안 열고 닫는 async context manager로 넘기고, 그래프는 받은 것을 `compile(checkpointer=...)`에 넣기만 한다. application은 `langgraph.checkpoint.postgres`와 psycopg를 import하지 않는다.
@@ -211,9 +211,9 @@ ax-job-matching-agent/
 | domain | 공유 상태 스키마, 점수·합의 판별·집계·순위·선별·보상 밴드 함수 | 사용 (호출 모양이 바뀌면 PR 본문으로 전달받는다) |
 | 정책 데이터 | Private Docs의 정책 파일, 루브릭, Langfuse 프롬프트 원문, 정책 모델과 함께 바뀌는 공개 fixture | 로더, 정책 검증 유스케이스 |
 | application/graph | 평가 노드(판단 규칙과 프롬프트 계약) | 그래프 뼈대, 서브그래프, 라우팅, Send, 재평가 연결, 체크포인트 |
-| application | — | 포트, 유스케이스, Deep Agent 호출 노드 |
+| application | 카드 렌더러·템플릿 (`card.py`, `card.md.j2` — 예정) | 포트, 유스케이스, Deep Agent 호출 노드 |
 | infrastructure | — | Drive, Notion, 보상 참고 MCP, 파서, LLM, PostgreSQL, Langfuse, Deep Agents 어댑터 |
-| presentation | 카드 내용 | FastAPI, Jinja2 화면, API 스키마 |
+| presentation | — | FastAPI, Jinja2 화면, API 스키마 |
 | 공동 | `application/ports.py` 변경은 양쪽 리뷰. `domain/state.py`는 설계 · 로직 담당이 쓰고 그래프 · 연동 담당이 따른다 — 호출 모양이 바뀌면 PR 본문에 전 → 후와 영향 범위를 적는다 | |
 
 ## 7. 함께 확정해야 할 인터페이스
@@ -225,8 +225,7 @@ ax-job-matching-agent/
 - Deep Agent 호출 조건, 횟수, 예산, 허용 도구
 - 문서 파서 선택과 연동 방식, 글자 추출 실패 기준의 값(평가 정책의 `min_text_chars`)
 - API 형태 (배치 실행, 재선별, 결과 조회)와 평가 결과 판 식별 방식
-- Notion 카드 속성 이름과 선택지
-- 카드 템플릿의 위치 (Notion 발행과 화면이 함께 사용)
+- Notion 카드에서 뒤로 미룬 것 — [Notion Card Design](../lab/docs/notion-card-design.md) §8. 속성 15개, 본문 여덟 묶음, 발행 규칙, 템플릿 위치(`application/`)는 그 문서로 확정했다
 - LLM 호출 포트와 모델 이름의 자리 (환경변수 또는 프롬프트 config) — 평가 노드가 모델을 받는 방법
 - 루브릭 문구(등급 설명·기준 정의)의 자리와 `rubric_version`의 관계
 - 트랙 분류 기준 — 지금은 접수 때 들어온 값을 그대로 쓴다
