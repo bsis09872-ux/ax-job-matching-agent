@@ -1,0 +1,72 @@
+{% extends 'base.html' %}
+{% from 'ui.html' import steps, connections %}
+{% block content %}
+<div class="overview workflow">
+{{ steps(1) }}
+{% if state=='empty' %}
+<section class="panel center"><h2>평가할 지원서가 없습니다</h2><p>Google Drive 연결 상태를 확인하세요.</p><a class="btn" href="/systems?state=empty&from=batch">연동 상태 확인</a></section>
+{% elif state=='done' %}
+<section class="panel center"><h2>FDE · B-241</h2><p>48명의 평가가 완료됐습니다.</p><a class="btn primary" href="/progress?state=done">결과 확인</a> <a class="btn" href="/batch">다시 실행하기</a></section>
+{% else %}
+<div class="split">
+<form class="panel runform" action="/progress">
+<div class="row"><h2>평가 대상</h2><span class="badge">B-241</span></div>
+<fieldset class="scope">
+<legend>실행 범위</legend>
+{% for t in ['', '신입', '경력'] %}
+<label><input type="radio" name="track" value="{{ t }}" data-size="{{ tracks[t] if t else people|length }}" {% if track==t %}checked{% endif %}>{{ t or '전체' }} <b>{{ tracks[t] if t else people|length }}명</b></label>
+{% endfor %}</fieldset>
+<div class="job"><small>{{ track or "전체" }} · 구분별 순위</small><h3>FDE</h3><strong><span id="size">{{ tracks.get(track,people|length) }}</span><small> 명</small></strong></div>
+<dl class="spec">
+<dt>지원서 위치</dt><dd>Google Drive / B-241</dd>
+<dt>평가 방식</dt><dd>지원서 기반 서류 평가</dd>
+<dt>결과</dt><dd>지원자별 평가 카드</dd>
+</dl>
+{% if state=='error' %}
+<p class="notice" role="alert">Notion 연결을 복구한 후 평가를 시작할 수 있습니다.</p>
+<a href="/systems?state=error&from=batch" class="btn primary">연동 상태 확인</a>
+{% else %}
+
+<fieldset class="quotas"><legend>구분별 선별 인원</legend>
+{% for group,limit in tracks.items() %}
+<label>{{ group }}<input type="number" name="{{ group }}" min="0" max="{{ limit }}" step="1" required inputmode="numeric"> / {{ limit }}명</label>
+{% endfor %}
+</fieldset>
+<p class="muted">각 구분의 상위 순위부터 선별합니다. 경계 순위의 동점자는 모두 포함합니다.</p>
+<input type="hidden" name="run" value="start">
+<label class="confirm"><input type="checkbox" required> <span id="confirmText">평가 대상을 확인했습니다.</span></label>
+<div class="row"><small>합성 데이터로 실행하며 외부에 저장하지 않습니다.</small><button class="btn primary">평가 시작 →</button></div>
+{% endif %}
+</form>
+<script>
+(()=>{
+ const form=document.querySelector('.runform');
+ const quotas=form.querySelectorAll('.quotas input');
+ quotas.forEach(input=>{
+   input.value=targets[input.name];
+   input.oninput=refresh;
+ });
+ function refresh(){
+   const option=form.querySelector('input[name=track]:checked');
+   const label=option.value || '전체';
+   form.querySelector('#size').textContent=option.dataset.size;
+   form.querySelector('.job small').textContent=label+' · 구분별 순위';
+   if(form.querySelector('#confirmText')){
+     let sum=0;
+     quotas.forEach(input=>{
+       input.disabled=!!option.value && input.name!==option.value;
+       input.parentElement.hidden=input.disabled;
+       if(!input.disabled) sum+=input.valueAsNumber||0;
+     });
+     form.querySelector('#confirmText').textContent='FDE '+label+' '+option.dataset.size+'명 중 선별 목표 '+sum+'명을 확인했습니다.';
+     form.querySelector('[type=checkbox]').checked=false;
+   }
+ }
+ form.querySelector('.scope').onchange=refresh;
+ refresh();
+})();
+</script>
+<section class="panel"><div class="row"><h2>실행 전 점검</h2><a href="/systems?from=batch{{ '&state=error' if state=='error' }}">상세 보기 ›</a></div>
+{{ connections(systems,state) }}</section>
+</div>{% endif %}</div>
+{% endblock %}

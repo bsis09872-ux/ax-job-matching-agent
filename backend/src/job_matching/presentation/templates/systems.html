@@ -1,0 +1,33 @@
+{% extends 'base.html' %}
+{% from 'ui.html' import connections %}
+{% block content %}
+<div class="overview workflow">
+{% set ok=state not in ['error','empty'] %}
+<section class="panel row health">
+<div><small>연결된 서비스</small><h2>{{ 3 if ok else 2 if state=='error' else 0 }} / 3</h2></div>
+<div><b role="status" id="health">{{ '모든 서비스가 연결됐습니다.' if ok else 'Notion 연결이 끊겼습니다.' if state=='error' else '연결된 서비스가 없습니다.' }}</b><small>합성 데이터로 확인하며 실제 서비스에 요청하지 않습니다.</small></div>
+<button class="btn" id="check">{{ '다시 확인' if ok else '연결 재시도' }}</button>
+</section>
+<section class="panel"><h2>서비스별 상태</h2>{{ connections(systems,state) }}</section>
+<div class="row"><a href="/{{ '?state=done' if state=='done' }}">‹ 대시보드</a>
+<a id="return" class="btn primary" href="/batch" {% if not ok %}hidden{% endif %}>배치 실행으로 이동</a></div>
+</div>
+<script>
+const query=new URLSearchParams(location.search);
+const next=document.getElementById('return');
+if(query.get('from')==='progress'){
+ next.href='/progress?run=resume';
+ next.textContent='평가 이어가기 →';
+}
+const check=document.getElementById('check');
+check.onclick=()=>{
+ check.disabled=true;
+ document.getElementById('health').textContent='연결 확인 중…';
+ query.delete('state');
+ if({{ 'true' if state=='done' else 'false' }}) query.set('state','done');
+ query.set('checked','1');
+ setTimeout(()=>location.replace('/systems?'+query),700);
+};
+if(query.has('checked')) document.getElementById('health').textContent='서비스 3개 모두 연결을 확인했습니다.';
+</script>
+{% endblock %}

@@ -1,0 +1,42 @@
+{% extends 'base.html' %}
+{% from 'ui.html' import metric %}
+{% block content %}
+{% set done=state=='done' %}
+{% set suffix='?state=done' if done else '' %}
+{% if state=='empty' %}
+<section class="panel center"><h2>실행한 배치가 없습니다</h2><p>지원서 묶음을 선택해 첫 평가를 시작하세요.</p><a class="btn primary" href="/batch">배치 실행</a></section>
+{% else %}
+{% set counts=hourly %}
+{% set total=counts|sum %}
+{% set pct=(total*100/people|length)|int %}
+<div class="overview">
+{% if state=='error' %}<a class="panel row" role="alert" href="/systems?state=error">Notion 연결 오류로 카드 발행이 보류됐습니다. <span>연결 확인 →</span></a>{% endif %}
+<div class="tiles">
+{% for label,status in [('전체 지원자',''),('평가 완료','완료'),('평가 중','평가 중'),('평가 대기','대기')] %}
+{{ metric(label, people|selectattr('status','equalto',status)|list|length if status else people|length, '/people?state=' ~ ('done' if done else 'normal') ~ '&status=' ~ status|urlencode ~ '&track=' ~ track) }}
+{% endfor %}
+</div>
+<div class="split">
+<section class="panel">
+<div class="row"><h2 class="plot-heading">시간대별 평가 완료</h2><span class="muted plot-total">오늘 · {{ total }}건</span></div>
+<div class="plot" aria-label="시간별 완료 건수">
+{% for n in counts %}<div class="column"><div class="bar" style="height:{{ n*10 }}%"><b>{{ n }}</b></div><span>{{ '%02d'|format(loop.index+8) }}시</span></div>{% endfor %}
+</div></section>
+<a class="panel summary" href="/progress{{ suffix }}">
+<div class="row"><h2>배치 진행률</h2><span>상세 보기 ›</span></div>
+<div class="gauge" style="--pct:{{ pct }}%"><strong>{{ pct }}%</strong></div>
+<div class="legend">완료 {{ total }}명 <span>남은 지원자 {{ people|length-total }}명</span></div>
+</a>
+<section class="panel">
+<div class="row"><h2>최근 완료된 평가</h2><a href="/people?track={{ track }}&amp;status=완료{{ '&state=done' if done }}">전체 보기 ›</a></div>
+<div id="latest">{% for p in people[total-3:total]|reverse %}
+<a class="recent" href="/people/{{ p.id }}?track={{ track }}{{ "&state=done" if done }}"><span><i aria-hidden="true">{{ p.name[0] }}</i>{{ p.name }} <small>{{ p.track }}</small></span><span>A-{{ '%03d'|format(p.id) }}</span><span>15:{{ 58-loop.index*4 }}</span><span>평가 카드 ›</span></a>
+{% endfor %}</div>
+{% for p in people %}<template id="recent-{{ p.id }}"><a class="recent" href="/people/{{ p.id }}?ready=1&amp;track={{ track }}"><span><i aria-hidden="true">{{ p.name[0] }}</i>{{ p.name }} <small>{{ p.track }}</small></span><span>A-{{ '%03d'|format(p.id) }}</span><time></time><span>평가 카드 ›</span></a></template>{% endfor %}</section>
+<section class="panel">
+<div class="row"><h2>시스템 연동</h2><a href="/systems{{ '?state=error' if state=='error' }}">상세 보기 ›</a></div>
+{% for name,desc in systems %}{% set failed=state=='error' and loop.last %}
+<div class="service">{{ name }}<span class="{{ 'issue' if failed }}">{{ '연결 실패' if failed else '정상' }}</span></div>{% endfor %}
+</section>
+</div></div>
+{% endif %}{% endblock %}

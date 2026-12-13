@@ -1,0 +1,25 @@
+{% macro document(rendered) %}
+{% set ns=namespace(table=false) %}
+<article class="card-text">
+{% for line in rendered.splitlines() + [''] %}
+{% if line.startswith('|') %}
+{% set cells=line.strip('|').split('|') %}
+{% if not ns.table %}
+{% set ns.table=true %}
+<div style="overflow:auto" tabindex="0" role="region" aria-label="{{ cells[0]|trim }} 표"><table><thead><tr>
+{% for cell in cells %}<th scope="col">{{ cell|trim }}</th>{% endfor %}
+</tr></thead><tbody>
+{% elif not cells[0].strip().startswith('---') %}
+<tr>{% for cell in cells %}<td>{{ cell|trim }}</td>{% endfor %}</tr>
+{% endif %}
+{% else %}
+{% if ns.table %}</tbody></table></div>{% set ns.table=false %}{% endif %}
+{% if line.startswith('# ') %}<h2>{{ line[2:] }}</h2>
+{% elif line.startswith('## ') %}<h3 style="margin-top:2em">{{ line[3:] }}</h3>
+{% elif line.startswith('### ') %}<h4>{{ line[4:] }}</h4>
+{% elif line.startswith('- ') %}<div>• {{ line[2:] }}</div>
+{% elif line %}<p>{{ line }}</p>{% endif %}
+{% endif %}
+{% endfor %}
+</article>
+{% endmacro %}
