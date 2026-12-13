@@ -1,83 +1,126 @@
-"""Offline smoke tests for the preview routes."""
+"""Synthetic projections only. No private policies or external services."""
 
 import unittest
 
 from .preview import NAV, STATES, page
+from .sample import preview_selection, project
+
+
+def example():
+    applicants = []
+    for i, (track, position) in enumerate(
+        [("신입", None), ("경력", 1), ("경력", 1)], 1
+    ):
+        key = f"demo-{i}"
+        rank = (
+            dict(
+                application_id=key,
+                scope=track,
+                rank=position,
+                value=73,
+                low=60,
+                high=80,
+            )
+            if position
+            else None
+        )
+        applicants.append(
+            dict(
+                application_id=key,
+                name=f"예시 {i}",
+                track=track,
+                portfolio_submitted=False,
+                rank=rank,
+                score=dict(
+                    value=73,
+                    low=60,
+                    high=80,
+                    coverage=80,
+                    unknown=["C1"] if i == 2 else [],
+                    unresolved=["C2"] if i == 3 else [],
+                )
+                if rank
+                else None,
+                status="selected" if rank else "excluded",
+                issues=[]
+                if rank
+                else [dict(stage="정책", detail="합성 입력 누락", retries=0)],
+                card_markdown="# 평가 카드\n## 결과\n<script>test</script>"
+                if rank
+                else None,
+            )
+        )
+    return dict(
+        report_version="1",
+        synthetic=True,
+        batch_id="demo",
+        posting_id="test",
+        posting_version="v",
+        policy_versions={},
+        selection_policy_version="demo",
+        results_version=None,
+        counts=dict(applications=3, evaluated=3, rankable=2, selected=2, excluded=1),
+        selections=[
+            dict(scope="신입", n=0, target=0, selected=0, tie_added=0, excluded=1),
+            dict(scope="경력", n=2, target=1, selected=2, tie_added=1, excluded=0),
+        ],
+        applicants=applicants,
+        batch_issues=[],
+    )
 
 
 class PreviewTest(unittest.TestCase):
-    def test_states(self):
-        for path in [*NAV, "/people/1", "/people/37", "/people/48"]:
+    def test_pages(self):
+        for path in [*NAV, "/people/demo-1", "/people/demo-2"]:
             for state in STATES:
-                with self.subTest(path=path, state=state):
-                    html = page(f"{path}?state={state}")
-                    self.assertIn('<html lang="ko">', html)
-                    self.assertEqual(html.count("<h1>"), 1)
+                self.assertIn("<h1>", page(f"{path}?state={state}", example()))
+        self.assertIsNone(page("/people/missing", example()))
 
-    def test_unknown_route(self):
-        for path in ["/people/0", "/people/49", "/../sample.py"]:
-            self.assertIsNone(page(path))
+    def test_flags(self):
+        r = example()
+        for label in ["시스템 제외", "Unknown", "검토 필요"]:
+            self.assertIn(label, page("/people", r))
+        self.assertNotIn("Unknown", page("/people?track=신입", r))
+        self.assertIn("합성 입력 누락", page("/people/demo-1", r))
+        self.assertNotIn("<script>test", page("/people/demo-2", r))
 
-    def test_tracks(self):
-        for track, size, completed in (("신입", 20, 15), ("경력", 28, 21)):
-            roster = page(f"/people?track={track}")
-            self.assertEqual(roster.count("<tr data-id="), size)
-            self.assertEqual(roster.count('data-status="완료"'), completed)
-            self.assertIn(f"<strong>{size}</strong>", page(f"/?track={track}"))
-            self.assertEqual(
-                page(f"/people?track={track}&state=done").count('data-status="완료"'),
-                size,
-            )
-
-    def test_track_ranks(self):
-        from .sample import sample_track
-
-        ranks = {"신입": 0, "경력": 0}
-        roster = page("/people?state=done")
-        for i in range(1, 49):
-            track = sample_track(i)
-            ranks[track] += 1
-            label = f"{track} {ranks[track]}위"
-            self.assertIn(f'<tr data-id="{i}" data-rank="{label}"', roster)
-            detail = page(f"/people/{i}?state=done")
-            self.assertIn(f"{track} 순위", detail)
-            self.assertIn(f"순위: {label}", detail)
-        self.assertEqual(ranks, {"신입": 20, "경력": 28})
-
-    def test_batch_scopes(self):
-        for track, count in [("", 48), ("신입", 20), ("경력", 28)]:
-            self.assertIn(
-                f'value="{track}" data-size="{count}" checked',
-                page(f"/batch?track={track}"),
-            )
-            self.assertIn(
-                f"/ {count}명 평가 완료", page(f"/progress?state=done&track={track}")
-            )
-
-    def test_progress(self):
-        self.assertIn("75%", page("/"))
-        self.assertIn("100%", page("/?state=done"))
-
-    def test_selection_inputs_and_order(self):
-        batch = page("/batch")
-        for group, size in [("신입", 20), ("경력", 28)]:
-            self.assertIn(f'name="{group}" min="0" max="{size}"', batch)
-        roster = page("/people?state=done")
-        self.assertIn('id="only"', roster)
-        self.assertIn('<td class="score">61.9</td>', roster)
-        labels = [
-            f'data-rank="{group} {rank}위"'
-            for group, size in [("신입", 20), ("경력", 28)]
-            for rank in range(1, size + 1)
-        ]
-        positions = [roster.index(label) for label in labels]
-        self.assertEqual(positions, sorted(positions))
-
-    def test_batch_flow(self):
-        self.assertIn('action="/progress"', page("/batch"))
-        self.assertIn('name="run" value="start"', page("/batch"))
-        self.assertIn('href="/people?state=done"', page("/progress?state=done"))
-        self.assertIn(
-            'href="/systems?state=error&from=progress"', page("/progress?state=error")
+    def test_refreshed_results(self):
+        r = example()
+        before = project(r)
+        p = r["applicants"][0]
+        p.update(
+            rank=dict(
+                application_id=p["application_id"],
+                scope=p["track"],
+                rank=1,
+                value=91,
+                low=91,
+                high=91,
+            ),
+            score=dict(
+                value=91, low=91, high=91, coverage=100, unknown=[], unresolved=[]
+            ),
+            status="selected",
+            issues=[],
         )
-        self.assertIn('id="check"', page("/systems?state=error"))
+        r["selections"][0].update(n=1, target=1, selected=1, excluded=0)
+        r["counts"].update(rankable=3, selected=3, excluded=0)
+        self.assertNotEqual(before["signature"], project(r)["signature"])
+        html = page("/people?track=신입", r)
+        self.assertIn("신입 1위", html)
+        self.assertIn(">91<", html)
+        self.assertNotIn("시스템 제외", html)
+
+    def test_boundary(self):
+        r = example()
+        r["selections"][1]["target"] = 2
+        self.assertEqual(
+            len(preview_selection(project(r), {"경력": ["1"]}, "경력")["경력"]["ids"]),
+            2,
+        )
+        self.assertEqual(preview_selection(project(r), {}, ""), {})
+
+    def test_invalid_input(self):
+        for field, value in [("synthetic", False), ("report_version", "unsupported")]:
+            with self.assertRaises(ValueError):
+                project({**example(), field: value})

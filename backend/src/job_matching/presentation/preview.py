@@ -1,14 +1,13 @@
 """Run with python -m job_matching.presentation.preview."""
 
+import subprocess
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
-from job_matching.application.card import CRITERIA, _summary, render_card
-
-from .sample import make_card, sample_rank, sample_score, sample_track
+from .sample import preview_selection, project, read_report
 
 ROOT = Path(__file__).parent
 ENV = Environment(
@@ -36,7 +35,7 @@ NAV = {
     ),
 }
 STATES = dict(
-    normal="진행 중",
+    normal="보고서",
     done="완료",
     empty="데이터 없음",
     loading="불러오는 중",
@@ -49,9 +48,10 @@ SYSTEMS = [
 ]
 
 
-def page(url):
+def page(url, report=None):
     parts = urlsplit(url)
-    state = parse_qs(parts.query).get("state", ["normal"])[0]
+    query = parse_qs(parts.query)
+    state = query.get("state", ["normal"])[0]
     if state not in STATES:
         state = "normal"
     path = parts.path
@@ -59,57 +59,42 @@ def page(url):
     if active not in NAV:
         return None
     view, title, _ = NAV[active]
-    people = []
-    for i in range(1, 49):
-        name = (
-            "김이박최정윤강한"[(i - 1) % 8]
-            + "서연 지훈 유진 도현 민서 수현 하준 예린 시우 은우 다은 현우".split()[
-                ((i - 1) % 12 + (i - 1) // 12) % 12
-            ]
-        )
-        rank = sample_rank(i) if i <= 36 or state == "done" else None
-        people.append(
-            dict(
-                id=i,
-                track=sample_track(i),
-                position=sample_rank(i),
-                score=sample_score(i),
-                name=name,
-                rank=rank,
-                status="완료" if rank else "평가 중" if i <= 44 else "대기",
-            )
-        )
-    person = card = None
+    try:
+        data = project(read_report() if report is None else report)
+    except (KeyError, ValueError, TypeError, OSError, subprocess.SubprocessError):
+        return "<html lang='ko'><meta charset='utf-8'><h1>합성 보고서를 열 수 없습니다</h1><p>BATCH_REPORT_PATH와 BatchReport v1 형식을 확인하세요.</p></html>"
+    track = query.get("track", [""])[0]
+    if track not in data["tracks"]:
+        track = ""
+    changes = {}
+    if path == "/progress" and query.get("run") == ["start"]:
+        try:
+            changes = preview_selection(data, query, track)
+        except ValueError:
+            return '<html lang="ko"><meta charset="utf-8"><p>선별 인원을 확인하세요.</p><a href="/batch">배치 실행</a></html>'
+    person = None
     if active != path:
-        person = next((p for p in people if path == f"/people/{p['id']}"), None)
-        if person is None:
+        person = next(
+            (
+                p
+                for p in data["rows"]
+                if p["application_id"] == unquote(path[len("/people/") :])
+            ),
+            None,
+        )
+        if not person:
             return None
         view, title = "detail", "지원자 상세"
-        ready = parse_qs(parts.query).get("ready", [""])[0]
-        if state == "normal" and ready in {"1", "0"}:
-            person["rank"] = person["position"] if ready == "1" else None
-            person["status"] = "완료" if ready == "1" else "대기"
-        if person["rank"] and state in ("normal", "done"):
-            card = make_card(person["id"], person["name"])
-    track = parse_qs(parts.query).get("track", [""])[0]
-    if track not in ("신입", "경력"):
-        track = ""
-    tracks = {key: sum(p["track"] == key for p in people) for key in ("신입", "경력")}
-    roster = {p["id"]: p["track"] for p in people}
-    if track and path in ("/", "/people", "/progress"):
-        people = [p for p in people if p["track"] == track]
-    if path == "/people":
-        people.sort(key=lambda p: (p["track"] != "신입", p["position"]))
-    hourly = []
-    end = 0
-    for size in [4, 6, 5, 9, 7, 8, 9] if state == "done" else [3, 5, 4, 7, 5, 8, 4]:
-        hourly.append(sum(end < p["id"] <= end + size for p in people))
-        end += size
+    people = [p for p in data["rows"] if not track or p["track"] == track]
+    if state == "empty":
+        people = []
+    flags = list(dict.fromkeys(f for p in people for f in p["flags"]))
     return ENV.get_template(view + ".html").render(
+        **data,
+        changes=changes,
+        people=people,
+        flags=flags,
         track=track,
-        tracks=tracks,
-        roster=roster,
-        hourly=hourly,
         nav=NAV,
         active=active,
         title=title,
@@ -117,12 +102,7 @@ def page(url):
         state=state,
         states=STATES,
         systems=SYSTEMS,
-        people=[] if state == "empty" else people,
         person=person,
-        labels=CRITERIA,
-        highlights=_summary(card) if card else [],
-        card=card,
-        rendered=render_card(card) if card else "",
     )
 
 
