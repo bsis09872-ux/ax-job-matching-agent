@@ -22,13 +22,19 @@ ax-job-matching-agent/
 │   │   ├── application/
 │   │   │   ├── ports.py                         구현
 │   │   │   ├── deep_agent.py                    구현
-│   │   │   ├── graph/                           예정
-│   │   │   └── use_cases/                       구현 (policies.py), 나머지 예정
+│   │   │   ├── contracts.py                     임시 계약 (미합의 포트 — 합의되면 ports.py로)
+│   │   │   ├── models/salary.py                 구현 (보상 조회 상태, Salary C안 — 상태 타입은 domain으로 이동 예정)
+│   │   │   ├── cards/                           구현 (models.py, publishing.py, interim.py — 임시 렌더러)
+│   │   │   ├── graph/                           구현 (batch.py, applicant.py, consensus.py, state.py, runtime.py)
+│   │   │   └── use_cases/                       구현 (policies.py, batch.py)
 │   │   ├── infrastructure/
 │   │   │   ├── mcp/                             구현 (client.py, server.py, errors.py — MCP 공통)
 │   │   │   ├── drive/                           구현 (google_drive.py, google_drive_mcp.py)
 │   │   │   ├── salary_mcp/                      구현 (server.py, client.py)
-│   │   │   ├── notion/                          구현 (rest.py, server.py, client.py — 읽기 전용)
+│   │   │   ├── notion/                          구현 (rest.py, server.py, client.py — 읽기 전용,
+│   │   │   │                                          schema.py, mapper.py, blocks.py, card_writer.py,
+│   │   │   │                                          card_gateway.py — 카드 쓰기, 승인 전 미연결)
+│   │   │   ├── publishing/                      구현 (카드 발행 기록: memory.py, postgres.py)
 │   │   │   ├── checkpoint/postgres.py           구현 (LangGraph PostgreSQL checkpointer)
 │   │   │   ├── private/policy_loader.py         구현
 │   │   │   ├── langfuse/prompts.py              구현 (tracing 예정)
@@ -98,6 +104,43 @@ ax-job-matching-agent/
 - 포트폴리오 보충과 Deep Agent 호출은 별개다. 보충은 Unknown이 트리거이고 합의 밖의 외부 루프다.
 - 구체적인 호출 조건, 횟수, 예산 값은 정책으로 정한다. 아직 확정되지 않았다(§7).
 
+### 그래프 구현 — `application/graph/` (구현, 협력자는 Mock)
+
+```text
+배치 (batch.py)       intake ─Send─▶ applicant ─▶ rank ─▶ select ─Send─▶ questions ─▶ dispatch_cards ─Send─▶ publish ─▶ reconcile
+지원자 (applicant.py) intake ─▶ extract ─▶ salary ─▶ consensus ─▶ settle ─▶ (supplement ─▶ consensus) ─▶ finalize
+합의 (consensus.py)   tech_lead ∥ hr_agent ─▶ detect ─▶ (review ─▶ detect)* ─▶ aggregate
+```
+
+- 그래프는 domain 함수(`consensus.*`, `eval_weights.finalize`, `ranking`, `selection`)를 노드로 잇기만 한다. 판단·점수·순위·선별 로직을 새로 두지 않는다.
+- 아직 합의되지 않은 협력자(문서 수집·파서·마스킹·근거 추출·평가자·충돌 검토·질문·카드)는 `application/contracts.py`의 임시 Protocol로 받는다. 평가 노드(3.3)·Screening/Chair(3.7)·Deep Agent(3.9)는 연결 지점만 있고 테스트는 Mock으로 돈다.
+- 수집 → 파싱 → 마스킹은 한 노드 안에서 끝난다. 원본 PDF와 마스킹 전 텍스트는 State와 체크포인트에 들어가지 않는다.
+- 시스템 원인은 `SystemIssue`로 남고 그 지원자는 `finalize`로 바로 간다(Unknown·0점으로 바꾸지 않음). 출력 검증·장부 검증 실패는 `output_fix_attempts`만큼 다시 요청한 뒤 시스템 원인이 된다.
+- 포트폴리오 보충 뒤에는 Unknown 기준만 합의에 다시 들어가고, 회차는 이어서 센다.
+- 재시도 횟수·백오프·재요청 횟수·모델 이름은 `GraphSettings`로 주입한다. 코드 기본값은 없다(값은 §7).
+- 정책은 `use_cases.policies.load_policies()`가 네 파일을 한 번에 검증한 `PolicyBundle`로 받는다.
+
+**thread · 재개 규칙 (제안, `use_cases/batch.py`)**
+- 배치 실행 하나가 thread 하나다: `batch:{posting_id}:{batch_id}`. 지원자 서브그래프는 그 안의 checkpoint namespace에 저장된다.
+- 이미 체크포인트가 있는 thread는 다시 시작하지 않는다. 다른 입력은 새 batch_id를 쓴다.
+- 시작할 때 정책 내용 해시를 State(`policy_versions`)에 남기고, 다른 정책으로 재개하려 하면 거절한다.
+- `resume_batch`는 같은 thread를 입력 없이 이어 간다. 끝난 지원자·질문·카드는 다시 하지 않는다.
+- 체크포인트 직렬화는 허용 타입 목록(`application.graph.state.CHECKPOINT_TYPES`)만 되살린다(`wiring.build_checkpoint_serde`).
+
+**보상 참고 (Salary C안)**
+- 조회 실패는 제한된 재시도 뒤 `SalaryLookupState`(application)에 지원자별로 남기고 평가·합의·점수·순위·선별은 그대로 진행한다. `SystemIssue`가 아니며 `rankable`에 영향이 없다.
+- 상태: `success`(결과는 `EvaluationResult.salary`), `not_applicable`(희망 기본급을 쓸 수 없거나 연차를 모름 — 조회하지 않음), `failed`, `pending`(실행 중에만). 보상 결과를 따로 중복 저장하지 않는다.
+- `refresh_salary`는 실패한 조회만 다시 부른다. 성공하면 보상 정보만 바뀐 결과를 `results`에 추가하고(append-only, 이전 결과 보존) 카드의 자동 영역만 갱신한다. 재평가·점수·순위·선별은 다시 하지 않는다.
+- `results_version`은 보상 필드를 빼고 계산하므로 재조회로 바뀌지 않는다. 카드 `content_hash`는 바뀐다.
+- `SalaryLookupStatus`는 domain 공통 타입으로, `salary_status`는 `ApplicantState`·`EvaluationResult` 필드로 옮겨질 예정이다(설계 · 로직 담당 PR). 그 전까지 application 모델이 임시로 대신한다.
+
+**카드 발행 (notion-card-design-v2 기준, 승인 전 미연결)**
+- 렌더링: `CardRenderer.render(Card) -> Markdown` (공통 렌더러는 설계 · 로직 담당). 지금은 `application/cards/interim.py`가 대신하고, wiring 한 곳에서만 바꾼다.
+- 발행 규칙은 application(`cards/publishing.py`)이 결정한다: 카드 키(batch_id + application.id), 자동 내용 해시·선별 버전 비교, 오래된 요청(revision) 차단, 재선별 제외 카드 보존·재포함, 생성 응답 유실 복구(카드 키 재조회), 부분 실패 재시도.
+- 발행 기록은 PostgreSQL(`infrastructure/publishing/postgres.py`, 환경 + 카드 키 UNIQUE, compare-and-set)에 둔다. 중복 페이지는 삭제하지 않고 오류로 보고한다.
+- Notion 쓰기는 자체 MCP 서버의 카드 도구(`find_card`·`create_card`·`update_card`·`set_card_selection`)로 한다. 서버를 `card_writes=True`로 만들 때만 등록되고, wiring은 아직 켜지 않는다. HR 속성(HR 결정·사유)과 HR 메모 영역은 자동 갱신에서 쓰지 않는다.
+- DB 초기화: `check_card_schema`(dry-run, 읽기 전용) → 승인 → `apply_schema(confirm=True)`(누락 속성·선택지 추가만, 삭제·타입 변경 없음) → 재검사.
+
 ### Deep Agent 계약 — `application/deep_agent.py` (구현)
 
 | 타입 | 내용 |
@@ -123,8 +166,9 @@ ax-job-matching-agent/
 | `EvidenceExplorer.explore(request) -> EvidenceFindings` | `NullEvidenceExplorer` / Deep Agents 어댑터 | Null 구현, 어댑터 예정 |
 | `SalaryReference.salary_band(years, base_pay) -> SalaryCheck` | `infrastructure/salary_mcp/client.SalaryMCPClient` | 구현 |
 | `NotionWorkspace.check_connection() -> NotionStatus`, `.describe_target() -> dict[str, str]` | `infrastructure/notion/client.NotionMCPClient` | 구현 (읽기 전용) |
-| 카드 발행(`CardPublisher`) | — | 예정 (카드 속성 합의 후, §7) |
-| 문서 수집·파서·tracing | — | 예정 (해당 기능 PR에서 포트 추가) |
+| 카드 발행(`CardPublisher`, `CardGateway`, `PublishRecordStore`, `CardRenderer`) | `cards/publishing.CardPublishingService` / `notion/card_gateway` / `publishing/postgres` / `cards/interim` | 임시 계약 (`application/contracts.py`), 미연결 |
+| 문서 수집·파서·마스킹·근거 추출·평가자·충돌 검토·질문 | Mock (테스트) | 임시 계약 (`application/contracts.py`) |
+| tracing | — | 예정 |
 | 체크포인트 (포트 없음, LangGraph `BaseCheckpointSaver`) | `InMemorySaver` / `infrastructure/checkpoint/postgres` (`AsyncPostgresSaver`) | 구현 (아래 체크포인트) |
 
 **정책 (Public/Private)**
@@ -152,10 +196,10 @@ ax-job-matching-agent/
 - Bearer 인증은 로컬에서도 필수다. 토큰은 서버마다 따로 두고 32자 이상이어야 한다. 루프백이 아닌 바인드는 `ALLOWED_HOSTS`를 지정해야 하고(DNS rebinding 보호), 루프백이 아닌 URL은 https만 받는다.
 - 클라이언트는 허용 목록에 있는 도구만 쓰고, 입출력을 도구 스키마로 검증한다. 오류에는 제공자 메시지·입력값·토큰을 담지 않는다. 서버는 access log를 남기지 않는다.
 - Salary: 도구 `salary_band(years, base_pay)`는 `domain.salary_band`를 그대로 감싸 `SalaryCheck`를 돌려준다. 밴드는 시작할 때 검증한 `salary-band` 정책에서 온다. 점수·순위·선별에 쓰지 않는다.
-- Notion: 도구는 `check_connection`, `describe_target` 두 개이고 읽기 전용이다(REST는 GET만, `Notion-Version: 2025-09-03`, data source API).
+- Notion: 기본 도구는 `check_connection`, `describe_target`, `check_card_schema`이고 읽기 전용이다(`Notion-Version: 2025-09-03`, data source API). 카드 쓰기 도구는 위 "카드 발행"을 따른다. 2025-09-03에는 Markdown 생성 API가 문서화되어 있지 않아(2026-03-11부터) Markdown을 블록 JSON으로 바꿔 보낸다.
   - `NOTION_ENV`가 dev/prod 쌍 하나를 고른다. 다른 쌍으로 대체하지 않는다.
   - Notion 토큰은 Notion MCP 서버 프로세스만 갖는다. `NOTION_MCP_AUTH_TOKEN`은 integration 토큰과 달라야 한다.
-  - 대상 DB의 data source는 정확히 하나여야 한다. 카드 생성·수정은 카드 속성 합의 후 추가한다.
+  - 대상 DB의 data source는 정확히 하나여야 한다.
 
 **체크포인트 (LangGraph)**
 - 별도 포트를 두지 않고 LangGraph의 `BaseCheckpointSaver`를 쓴다. `wiring.build_checkpointer`가 앱 수명 동안 열고 닫는 async context manager로 넘기고, 그래프는 받은 것을 `compile(checkpointer=...)`에 넣기만 한다. application은 `langgraph.checkpoint.postgres`와 psycopg를 import하지 않는다.
@@ -163,7 +207,7 @@ ax-job-matching-agent/
 - postgres는 psycopg 비동기 연결 풀을 쓴다(`JOB_MATCHING_DB_POOL_*`, 연결 설정 `autocommit`·`dict_row`·`prepare_threshold=0`). 오류 메시지에 연결 문자열을 담지 않는다.
 - 테이블은 앱 시작 때 만들지 않는다. `uv run python -m job_matching.checkpoints setup`이 만들거나 갱신하고(반복 실행 안전), `check`는 바꾸지 않고 확인만 한다.
 - Windows에서 psycopg 비동기 모드는 Selector 이벤트 루프가 필요하다. 진입점은 `asyncio.run` 대신 `shared.aio.run`을 쓴다.
-- 체크포인트에는 State가 그대로 저장된다. 암호화, 보관 기간, `thread_id` 규칙은 정해지지 않았다(§7).
+- 체크포인트에는 State가 그대로 저장된다(마스킹된 텍스트만). 암호화와 보관 기간은 정해지지 않았다(§7). `thread_id` 규칙은 §3의 제안을 따른다.
 - 로컬 실행: [Local PostgreSQL Guide](local-postgres-guide.md). 클라우드 DB는 아직 쓰지 않는다.
 
 **프롬프트 (Langfuse)**
@@ -174,12 +218,12 @@ ax-job-matching-agent/
 - LLM 노드는 사용한 프롬프트의 이름과 버전을 State의 재현 기록에 남긴다.
 - 테스트는 mock 클라이언트를 쓴다.
 
-## 5. 공통 State와 노드 입출력 계약 (State 구현 · 노드 예정)
+## 5. 공통 State와 노드 입출력 계약 (State 구현 · 그래프 뼈대 구현)
 
 - 공유 상태 스키마는 `domain/state.py`에 있다 (구현). 두 사람의 경계 파일이다.
 - 지원자 한 명을 평가하는 State(`ApplicantState`)와, 공고 하나의 지원서 묶음을 다루는 배치 State(`BatchState`)로 나뉜다. 지원자 그래프는 평가 결과를 남기고 끝나고, 순위·선별·질문·카드는 배치 그래프가 맡는다.
 - 정책 값(트랙별 가중치, 기준 소유권, 회차·보충 한도, 글자 추출 실패 기준, 선별 설정, 보상 밴드)은 코드 상수가 아니라 정책 데이터에 있다. domain 함수는 정책을 인자로 받는다.
-- 점수·합의 규칙·순위·선별·보상 밴드 계산은 domain의 순수 함수로 구현되어 있다. 보상 밴드는 Salary MCP가 도구로 감싼다(구현). 나머지 함수를 노드로 감싸 잇는 그래프는 예정이다.
+- 점수·합의 규칙·순위·선별·보상 밴드 계산은 domain의 순수 함수로 구현되어 있다. 보상 밴드는 Salary MCP가 도구로 감싼다(구현). 나머지 함수는 `application/graph/`가 노드로 잇는다(§3).
 
   | 단계 | domain 함수 | 하는 일 |
   |---|---|---|
@@ -198,7 +242,8 @@ ax-job-matching-agent/
   - 노드는 State의 일부를 받아 바뀐 키만 돌려준다.
   - LLM 출력은 Pydantic 모델로 검증한 뒤 State에 넣는다. 검증 실패가 남으면 시스템 원인으로 기록한다.
   - 모든 등급·이의·질문은 근거 장부의 근거 ID를 가리킨다.
-- 체크포인트 직렬화 허용 타입 목록은 스키마 모듈 경로(`job_matching.domain.state`)를 기준으로 등록한다.
+- 체크포인트 직렬화 허용 타입 목록은 스키마 모듈 경로를 기준으로 등록한다. 공통 타입은 `domain.state.CHECKPOINT_TYPES`, 그래프 전용 키의 타입은 `application.graph.state.CHECKPOINT_TYPES`가 더한다.
+- 그래프만 쓰는 키(`focus`, `salary_lookup`, `salary_lookups`, `policy_versions`, `card_revision`)는 `application/graph/state.py`의 하위 State에 둔다. 공통 State는 바꾸지 않는다.
 - 필드 정의는 코드가 기준이다. 이 문서는 필드를 옮겨 적지 않는다.
 
 ## 6. 권장 개발 영역
@@ -216,18 +261,23 @@ ax-job-matching-agent/
 ## 7. 함께 확정해야 할 인터페이스
 
 - 정책 버전 규칙 — 정책 파일 안의 version, 로더가 내는 내용 해시, submodule SHA 가운데 무엇을 재현 기록에 남기는가
-- 노드별 재시도 횟수와 사람 검토 경로를 API·카드에 보이는 방식
+- 노드별 재시도 횟수·백오프·재요청 횟수의 값(`GraphSettings`)과 사람 검토 경로를 API·카드에 보이는 방식
+- 임시 계약(`application/contracts.py`)의 최종 모양과 `ports.py` 이관
+- 포트폴리오 보충 뒤 회차가 `max_rounds`를 넘을 때의 해석, 정책 충돌·시스템 오류를 `detect(given=...)`로 넘길 앞 단계
+- 보상 재조회 결과를 `results`에 추가하는 방식과 `results_version`·카드 해시 규칙(§3 제안)
+- 순위에서 빠진 지원자(시스템 원인)의 사람 검토 경로 — 카드와 별도
 - 근거 추출 노드와 기준 연결(links) 태깅의 담당
 - 지원서 원본 위치 형식 (Drive 파일 ID 등)
 - Deep Agent 호출 조건, 횟수, 예산, 허용 도구
 - 문서 파서 선택과 연동 방식, 글자 추출 실패 기준의 값(평가 정책의 `min_text_chars`)
 - API 형태 (배치 실행, 재선별, 결과 조회)와 평가 결과 판 식별 방식
-- Notion 카드 속성 이름과 선택지
-- 카드 템플릿의 위치 (Notion 발행과 화면이 함께 사용)
+- Notion 카드 속성 16개·본문 8개 영역(notion-card-design-v2 제안)의 최종 합의, `BatchState.cards`의 의미(URL이 있어도 갱신은 발행 기록으로 판단)
+- 카드 템플릿(공통 렌더러)의 위치와 `render_card(Card)`에 없는 값(results_version, 현재 선별)의 표시 방식
+- 선별 버전·revision의 순서 규칙 (오래된 요청 차단 기준)
 - LLM 호출 포트와 모델 이름의 자리 (환경변수 또는 프롬프트 config) — 평가 노드가 모델을 받는 방법
 - 루브릭 문구(등급 설명·기준 정의)의 자리와 `rubric_version`의 관계
 - 트랙 분류 기준 — 지금은 접수 때 들어온 값을 그대로 쓴다
 - 가능 점수 범위가 겹칠 때의 선별 처리, 검토 필요 기준을 범위에 넣는 방식
-- 체크포인트 암호화와 보관 기간, `thread_id` 규칙(지원자·실행 식별), State에 원문 대신 마스킹 텍스트·참조만 둘지
+- 체크포인트·발행 기록의 암호화와 보관 기간, `thread_id` 규칙 제안(§3)의 확정
 
 이 항목들은 합의 전까지 코드로 확정하지 않는다.
