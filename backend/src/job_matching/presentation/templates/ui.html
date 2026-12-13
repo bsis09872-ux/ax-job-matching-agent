@@ -17,3 +17,6 @@
 {% endfor %}
 </ol>
 {% endmacro %}
+{% macro flags_for(p) %}
+<span>{% for f in p.flags %}<span class="badge {{ 'red' if '제외' in f else 'green' if f=='평가 완료' else 'waiting' if f=='Unknown' }}">{{ f }}</span> {% endfor %}</span>
+{% endmacro %}

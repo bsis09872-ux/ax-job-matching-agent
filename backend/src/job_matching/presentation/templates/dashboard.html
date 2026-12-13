@@ -1,42 +1,36 @@
 {% extends 'base.html' %}
-{% from 'ui.html' import metric %}
+{% from 'ui.html' import metric, flags_for %}
 {% block content %}
-{% set done=state=='done' %}
-{% set suffix='?state=done' if done else '' %}
-{% if state=='empty' %}
-<section class="panel center"><h2>실행한 배치가 없습니다</h2><p>지원서 묶음을 선택해 첫 평가를 시작하세요.</p><a class="btn primary" href="/batch">배치 실행</a></section>
-{% else %}
-{% set counts=hourly %}
-{% set total=counts|sum %}
-{% set pct=(total*100/people|length)|int %}
 <div class="overview">
-{% if state=='error' %}<a class="panel row" role="alert" href="/systems?state=error">Notion 연결 오류로 카드 발행이 보류됐습니다. <span>연결 확인 →</span></a>{% endif %}
+{% if state=='empty' %}<section class="panel center">표시할 보고서가 없습니다.</section>
+{% else %}
+{% if state=='error' %}<a class="notice" href="/systems?state=error">연동 상태 확인 ›</a>{% endif %}
+{% for issue in report.batch_issues %}<div class="notice">{{ issue.stage }} · {{ issue.detail }} · 재시도 {{ issue.retries }}회</div>{% endfor %}
 <div class="tiles">
-{% for label,status in [('전체 지원자',''),('평가 완료','완료'),('평가 중','평가 중'),('평가 대기','대기')] %}
-{{ metric(label, people|selectattr('status','equalto',status)|list|length if status else people|length, '/people?state=' ~ ('done' if done else 'normal') ~ '&status=' ~ status|urlencode ~ '&track=' ~ track) }}
-{% endfor %}
+{{ metric('지원자',people|length,'/people') }}
+{{ metric('순위 산정',people|selectattr('rank')|list|length,'/people?ranked=1') }}
+{{ metric('보고서 선별',people|selectattr('status','equalto','selected')|list|length,'/people?selected=1&original=1') }}
+{{ metric('순위 제외',people|selectattr('status','equalto','excluded')|list|length,'/people?excluded=1') }}
 </div>
-<div class="split">
+<div id="liveInfo" hidden class="panel"></div>
+<div class="grid">
+{% for t in tracks if not track or t==track %}
+{% set group=groups.get(t) %}
+{% set members=people|selectattr('track','equalto',t)|list %}
+{% set ranked=members|selectattr('rank')|list|length %}
 <section class="panel">
-<div class="row"><h2 class="plot-heading">시간대별 평가 완료</h2><span class="muted plot-total">오늘 · {{ total }}건</span></div>
-<div class="plot" aria-label="시간별 완료 건수">
-{% for n in counts %}<div class="column"><div class="bar" style="height:{{ n*10 }}%"><b>{{ n }}</b></div><span>{{ '%02d'|format(loop.index+8) }}시</span></div>{% endfor %}
-</div></section>
-<a class="panel summary" href="/progress{{ suffix }}">
-<div class="row"><h2>배치 진행률</h2><span>상세 보기 ›</span></div>
-<div class="gauge" style="--pct:{{ pct }}%"><strong>{{ pct }}%</strong></div>
-<div class="legend">완료 {{ total }}명 <span>남은 지원자 {{ people|length-total }}명</span></div>
-</a>
-<section class="panel">
-<div class="row"><h2>최근 완료된 평가</h2><a href="/people?track={{ track }}&amp;status=완료{{ '&state=done' if done }}">전체 보기 ›</a></div>
-<div id="latest">{% for p in people[total-3:total]|reverse %}
-<a class="recent" href="/people/{{ p.id }}?track={{ track }}{{ "&state=done" if done }}"><span><i aria-hidden="true">{{ p.name[0] }}</i>{{ p.name }} <small>{{ p.track }}</small></span><span>A-{{ '%03d'|format(p.id) }}</span><span>15:{{ 58-loop.index*4 }}</span><span>평가 카드 ›</span></a>
-{% endfor %}</div>
-{% for p in people %}<template id="recent-{{ p.id }}"><a class="recent" href="/people/{{ p.id }}?ready=1&amp;track={{ track }}"><span><i aria-hidden="true">{{ p.name[0] }}</i>{{ p.name }} <small>{{ p.track }}</small></span><span>A-{{ '%03d'|format(p.id) }}</span><time></time><span>평가 카드 ›</span></a></template>{% endfor %}</section>
-<section class="panel">
-<div class="row"><h2>시스템 연동</h2><a href="/systems{{ '?state=error' if state=='error' }}">상세 보기 ›</a></div>
-{% for name,desc in systems %}{% set failed=state=='error' and loop.last %}
-<div class="service">{{ name }}<span class="{{ 'issue' if failed }}">{{ '연결 실패' if failed else '정상' }}</span></div>{% endfor %}
+<div class="row"><h2>{{ t }} 평가 묶음</h2><a data-scope href="/people?track={{ t|urlencode }}">지원자 {{ members|length }}명 ›</a></div>
+<progress max="{{ members|length or 1 }}" value="{{ ranked }}" aria-label="{{ t }} 순위 산정 인원"></progress>
+<div class="row"><strong>순위 산정 {{ ranked }}명</strong><span class="muted">제외 {{ members|selectattr('status','equalto','excluded')|list|length }}명</span></div>
+{% if group %}<p>목표 {{ group.target }}명 · 선별 {{ group.selected }}명 · 동점 추가 {{ group.tie_added }}명</p>{% endif %}
+{% for issue in members|map(attribute='issues')|sum(start=[])|unique(attribute='detail') %}<p class="notice">{{ issue.stage }} · {{ issue.detail }}</p>{% endfor %}
 </section>
-</div></div>
-{% endif %}{% endblock %}
+{% else %}<section class="panel">평가 묶음이 없습니다.</section>{% endfor %}
+</div>
+<div class="split"><section class="panel"><div class="row"><h2>확인할 평가 결과</h2><a href="/people">전체 보기 ›</a></div>
+{% for p in people if p.flags!=['평가 완료'] %}
+<a class="row line" href="{{ p.path }}"><span>{{ p.name }} <small class="muted">{{ p.track }} · {{ p.application_id }}</small></span>{{ flags_for(p) }}</a>
+{% else %}<p>추가 확인 항목이 없습니다.</p>{% endfor %}</section>
+<section class="panel"><h2>보고서 정보</h2><dl class="spec"><dt>공고</dt><dd>{{ report.posting_id }}</dd><dt>공고 버전</dt><dd>{{ report.posting_version }}</dd><dt>전체 평가</dt><dd>{{ report.counts.evaluated }} / {{ report.counts.applications }}명</dd><dt>선별 정책</dt><dd>{{ report.selection_policy_version }}</dd></dl>
+<a href="/progress">평가 진행 현황 ›</a></section></div>
+{% endif %}</div>{% endblock %}
