@@ -1,0 +1,119 @@
+{% set app = card.application %}
+{% set res = card.result %}
+{% set s = res.score %}
+# 평가 카드 — {{ app.name | cell }}
+
+서류 평가를 정리한 참고 자료다. 결정과 사유는 인사팀이 카드 속성에 적는다.
+
+| 대표 점수 | 가능 범위 | 기준 확인율 |
+| --- | --- | --- |
+| {{ s.value }} | {{ s.low }} ~ {{ s.high }} | {{ s.coverage }}% |
+
+- 순위: {{ card.rank.scope }} {{ card.rank.rank }}위 (트랙 {{ app.track }})
+- 포트폴리오: {{ portfolio }}
+- 이력서 원본: {{ app.resume_ref }}
+
+기준 확인율은 등급이 확정된 기준의 가중치 비중이다. 가능성이나 신뢰도를 뜻하지 않는다.
+
+## 01. 지원자 요약
+
+확정된 기준 가운데 등급이 높은 순으로, 그 기준의 첫 근거를 옮겼다.
+
+{% for c, f in summary %}
+- {{ f.claim | cell }} ({{ c }} {{ criteria[c] }} · {{ f.id }})
+{% endfor %}
+
+## 02. 기준별 평가
+
+등급: 1 키워드 나열 · 2 수행 · 3 수치 있는 성과 · 4 반복된 성과. 등급이 없는 기준은 상태를 본다.
+
+| 기준 | 등급 | 상태 | 소유자 |
+| --- | --- | --- | --- |
+{% for c, name in criteria.items() %}
+{% set r = res.criteria[c] %}
+| {{ c }} {{ name }} | {{ r.grade or "—" }} | {{ r.status | status }} | {{ r.owner }} |
+{% endfor %}
+
+## 03. 평가 근거
+
+{% for g in evidence %}
+### {{ g.id }} {{ criteria[g.id] }}
+
+이유: {{ g.result.rationale | cell or "—" }}
+
+{% for f in g.new %}
+**{{ f.id }}** ({{ f.source }} · {{ f.kind }}) {{ f.claim | cell }}
+> {{ f.quote | cell }}
+
+{% endfor %}
+{% if g.again %}
+앞에서 인용한 근거: {{ g.again | join(", ") }}
+
+{% endif %}
+{% if not g.new and not g.again %}
+근거: 없음
+
+{% endif %}
+{% endfor %}
+{% if rest %}
+### 그 밖의 근거
+
+기준의 등급과 이의에 쓰이지 않은 장부의 사실이다.
+
+{% for f in rest %}
+**{{ f.id }}** ({{ f.source }} · {{ f.kind }}) {{ f.claim | cell }}
+> {{ f.quote | cell }}
+
+{% endfor %}
+{% endif %}
+## 04. 평가자 간 합의 결과
+
+두 평가자의 점수를 평균하지 않는다. 기준의 소유자가 등급을 매기고, 다른 평가자는 근거를 단 이의만 낸다.
+
+| 기준 | 들어온 이의 | 마지막 회차 | 상태 |
+| --- | --- | --- | --- |
+{% for c, name in criteria.items() %}
+{% set r = res.criteria[c] %}
+| {{ c }} {{ name }} | {{ (r.challenges | length ~ "건") if r.challenges else "없음" }} | {{ r.round }} | {{ r.status | status }} |
+{% endfor %}
+
+{% for c in criteria %}
+{% for ch in res.criteria[c].challenges %}
+- **{{ c }} 에 들어온 이의** ({{ ch.about }} · 제안 등급 {{ ch.proposed_grade or "없음" }} · 근거 {{ ch.evidence_ids | join(", ") }}): {{ ch.claim | cell }}
+{% endfor %}
+{% endfor %}
+
+## 05. Unknown 및 추가 확인 사항
+
+Unknown 과 검토 필요 기준은 대표 점수에 넣지 않았고 가능 범위에만 들어 있다.
+
+- Unknown 기준: {% for c in s.unknown %}{{ c }} {{ criteria[c] }}{% if not loop.last %} · {% endif %}{% else %}없음{% endfor %}
+
+- 검토 필요 기준: {% for c in s.unresolved %}{{ c }} {{ criteria[c] }}{% if not loop.last %} · {% endif %}{% else %}없음{% endfor %}
+
+
+## 06. 면접 질문
+
+{% for kind in ("직무", "문화") %}
+### {{ kind }} 인터뷰
+
+{% for q in card.questions if q.interview == kind %}
+- {{ q.text | cell }} ({{ q.source | status }}{% if q.criterion_id %} · {{ q.criterion_id }}{% endif %}{% if q.evidence_ids %} · 근거 {{ q.evidence_ids | join(", ") }}{% endif %})
+{% else %}
+- 없음
+{% endfor %}
+
+{% endfor %}
+## 07. 보상 참고
+
+가정 밴드에 견준 참고 정보다. 점수 · 순위 · 선별에 쓰지 않았다. 금액은 싣지 않는다.
+
+- {{ salary }}
+
+## 08. 재현 정보
+
+- 배치 {{ card.batch_id }} · 지원자 ID {{ app.id }}
+- 선별 정책 판 {{ card.selection_version }}
+- 평가 정책 {{ res.policy_version }} · 루브릭 {{ res.rubric_version }}
+- 모델 {{ res.model_name }}{% for name, v in res.prompt_versions | dictsort %} · {{ name }} v{{ v }}{% endfor %}
+
