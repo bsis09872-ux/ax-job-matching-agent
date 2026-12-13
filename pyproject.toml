@@ -30,6 +30,9 @@ dependencies = [
     # KorDoc Python SDK (no dependencies). Runtime also needs Node.js 20+ and the
     # npm `kordoc` engine, which uv does not install (guides/kordoc-parser-guide.md).
     "kordoc>=0.2.1",
+    # OpenAI chat model for the judges, reviewer and question drafter (Responses API).
+    # 1.8.8 is the newest release that accepts the locked langchain-core 1.9.2.
+    "langchain-openai>=1.8.8",
 ]
 
 [project.optional-dependencies]

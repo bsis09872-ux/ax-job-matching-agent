@@ -7,9 +7,11 @@ adapter (not wired) and tests use them.
 
 Status (see guides/architecture-guide.md §7):
 - DocumentSource: Drive MCP adapter exists; contract shape is a proposal.
-- DocumentParser: KorDoc integration pending (Document.text format undecided).
-- PIIMasker: masking method undecided.
-- EvidenceExtractor: fact extraction node (WBS 3.2), prompt owner undecided.
+- DocumentParser: KorDoc adapter (markdown, OCR off) in infrastructure/parsers.
+- PIIMasker: rule-based masker in infrastructure/privacy (WBS 4.5, 배서인); the
+  applicant_name argument is proposed here so the name never reaches a model.
+- EvidenceExtractor: application/evidence.FactExtractor (WBS 3.2, 배서인, #36); prompt
+  variables proposed there.
 - EvaluatorAgent: evaluation nodes (WBS 3.3, 영민), request fields proposed here.
 - ConflictReviewer: Screening / Chair nodes (WBS 3.7, 영민), shape proposed here.
 - QuestionWriter: interview questions (WBS 3.10, 영민), shape proposed here.
@@ -67,9 +69,13 @@ class DocumentParser(Protocol):
 
 
 class PIIMasker(Protocol):
-    """Text with personal information masked. Only masked text enters State."""
+    """Text with personal information masked. Only masked text enters State.
 
-    async def mask(self, text: str, *, kind: DocKind) -> str: ...
+    applicant_name comes from Application (the only place the name lives) so
+    the masker can remove it from the document text.
+    """
+
+    async def mask(self, text: str, *, kind: DocKind, applicant_name: str) -> str: ...
 
 
 # ── evidence extraction ─────────────────────────────────

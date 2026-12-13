@@ -41,15 +41,19 @@ ax-job-matching-agent/
 │   │   │   ├── langfuse/prompts.py              구현 (tracing 예정)
 │   │   │   ├── deep_agents/                     구현 (null_explorer.py — 기본, explorer.py · sdk.py — Deep Agents 어댑터,
 │   │   │   │                                          wiring 미연결, 기본 비활성)
-│   │   │   ├── parsers/kordoc_parser.py         구현 (KorDoc PDF 파서, wiring 미연결, 출력 형식 미결)
-│   │   │   └── llm/ persistence/                예정
+│   │   │   ├── parsers/kordoc_parser.py         구현 (KorDoc PDF 파서 — 운영 조립에서 Markdown, OCR 끔)
+│   │   │   ├── llm/openai_chat.py               구현 (OpenAI 채팅 모델, Responses API)
+│   │   │   ├── privacy/rule_masker.py           구현 (규칙 기반 개인정보 마스킹)
+│   │   │   ├── cards/local_files.py             구현 (로컬 폴더 카드 저장소 — Notion 쓰기 승인 전)
+│   │   │   └── persistence/                     예정
 │   │   ├── presentation/                        예정 (api/, web/, templates/, static/)
 │   │   ├── shared/                              구현 (config.py, errors.py, aio.py)
 │   │   ├── wiring.py                            구현
 │   │   ├── mcp_servers.py                       구현 (자체 MCP 서버 진입점)
 │   │   ├── checkpoints.py                       구현 (체크포인트 테이블 관리 명령)
 │   │   ├── drive_auth.py                        구현 (팀원별 Drive OAuth 인증·연결 검증 명령)
-│   │   └── demo/                                구현 (합성 데이터 로컬 배치 — 운영 경로에서 쓰지 않음)
+│   │   ├── demo/                                구현 (합성 데이터 로컬 배치 — 운영 경로에서 쓰지 않음)
+│   │   └── evaluate.py                          구현 (실제 평가 배치 명령)
 │   └── tests/
 │       ├── conftest.py                          오프라인 가드
 │       ├── fixtures/policy/                     가짜 정책 값 (실제 정책 파일과 같은 이름·모양)
@@ -78,9 +82,10 @@ ax-job-matching-agent/
 | mcp_servers | 자체 MCP 서버 진입점. `.env`를 `override=False`로 읽고 wiring으로 앱을 만들어 실행 | wiring, shared |
 | checkpoints | 체크포인트 테이블 관리 명령(`setup`, `check`). `.env`를 `override=False`로 읽는다 | wiring, shared, infrastructure.checkpoint |
 | drive_auth | Drive OAuth 인증·확인·연결 검증 명령(`login`, `check`, `verify`). `infrastructure/drive/google_drive.py`의 `authenticate`를 재사용하고 브라우저 동의와 터미널 승인 단계만 넘긴다 | wiring, infrastructure.drive, shared |
+| evaluate | 실제 평가 배치 명령(`run`, `resume`, `show`). `wiring.open_evaluation_deps`로 운영 협력자를 조립하고 카드는 로컬 폴더에 쓴다. 결과는 `synthetic: false`인 `BatchReport`다([Evaluation Run Guide](evaluation-run-guide.md)) | wiring, application, infrastructure.cards, shared |
 | demo | 합성 지원자와 결정론적 대역으로 실제 그래프·유스케이스를 돌리는 로컬 배치 명령(`run`, `resume`, `show`, `schema`). 결과는 `synthetic: true`인 `BatchReport` JSON이다 | wiring, application, domain, shared |
 
-의존 방향과 금지 import는 `backend/tests/test_architecture.py`가 검사한다. `wiring`, `mcp_servers`, `checkpoints`, `drive_auth`, `demo`는 조립 계층이라 어느 계층도 import하지 않는다. 운영 조립 모듈(`wiring`, `mcp_servers`, `checkpoints`, `drive_auth`)은 `demo`도 import하지 않는다.
+의존 방향과 금지 import는 `backend/tests/test_architecture.py`가 검사한다. `wiring`, `mcp_servers`, `checkpoints`, `drive_auth`, `demo`, `evaluate`는 조립 계층이라 어느 계층도 import하지 않는다. 운영 조립 모듈(`wiring`, `mcp_servers`, `checkpoints`, `drive_auth`, `evaluate`)은 `demo`를 import하지 않는다.
 
 ## 3. 실행 흐름과 LangGraph · Deep Agents 경계
 
@@ -121,12 +126,17 @@ ax-job-matching-agent/
 ```
 
 - 그래프는 domain 함수(`consensus.*`, `eval_weights.finalize`, `ranking`, `selection`)를 노드로 잇기만 한다. 판단·점수·순위·선별 로직을 새로 두지 않는다.
-- 아직 합의되지 않은 협력자(문서 수집·파서·마스킹·근거 추출·평가자·충돌 검토·질문)는 `application/contracts.py`의 임시 Protocol로 받는다. 평가자(3.3)는 `graph/judges.py`의 `Judge`가 `EvaluatorAgent`를, Screening/Chair(3.7)는 같은 파일의 `Reviewer`가 `ConflictReviewer`를, 예상 질문(3.10)은 `graph/questions.py`의 `QuestionDrafter`가 `QuestionWriter`를 구현한다(모델과 프롬프트를 주입받고, wiring에는 아직 연결하지 않았다). Deep Agent(3.9)는 연결 지점만 있고, 그래프 테스트는 Mock으로 돈다.
+- 아직 합의되지 않은 협력자(문서 수집·파서·마스킹·근거 추출·평가자·충돌 검토·질문)는 `application/contracts.py`의 임시 Protocol로 받는다. 평가자(3.3)는 `graph/judges.py`의 `Judge`가 `EvaluatorAgent`를, Screening/Chair(3.7)는 같은 파일의 `Reviewer`가 `ConflictReviewer`를, 예상 질문(3.10)은 `graph/questions.py`의 `QuestionDrafter`가 `QuestionWriter`를 구현한다(모델과 프롬프트를 주입받는다. wiring의 `build_model_collaborators`가 셋에 같은 모델을 넣는다). Deep Agent(3.9)는 연결 지점만 있고, 그래프 테스트는 Mock으로 돈다.
 - 수집 → 파싱 → 마스킹은 한 노드 안에서 끝난다. 원본 PDF와 마스킹 전 텍스트는 State와 체크포인트에 들어가지 않는다.
 - 시스템 원인은 `SystemIssue`로 남고 그 지원자는 `finalize`로 바로 간다(Unknown·0점으로 바꾸지 않음). 출력 검증·장부 검증 실패는 `output_fix_attempts`만큼 다시 요청한 뒤 시스템 원인이 된다.
 - 포트폴리오 보충 뒤에는 Unknown 기준만 합의에 다시 들어가고, 회차는 이어서 센다.
 - 재시도 횟수·백오프·재요청 횟수·모델 이름은 `GraphSettings`로 주입한다. 코드 기본값은 없다(값은 §7).
 - 정책은 `use_cases.policies.load_policies()`가 네 파일을 한 번에 검증한 `PolicyBundle`로 받는다.
+- 운영 조립: `wiring.open_evaluation_deps(...)`가 `GraphDeps`를 만든다. 문서 수집은 Drive(MCP 기본), 파서는 KorDoc(`build_kordoc_parser`), 마스킹은 `RuleBasedMasker`, 근거 추출(`application/evidence.FactExtractor`, #36)·평가자·충돌 검토·질문은 OpenAI 모델(`build_chat_model`)과 Langfuse 프롬프트다. 보상 참고와 카드 발행은 호출자가 넘긴다(`evaluate`는 로컬 폴더 카드 저장소를 쓴다 — Notion 쓰기 승인 전). 대역으로 대체하지 않는다. 설정은 Drive·KorDoc을 열기 전에 검사한다.
+  - 모델: `JOB_MATCHING_LLM_PROVIDER`(openai), `JOB_MATCHING_LLM_MODEL`, `JOB_MATCHING_LLM_REASONING_EFFORT`, `OPENAI_API_KEY`. 코드 기본값은 없고 `.env.example`에 합의값(gpt-6-luna, medium)을 둔다. SDK 재시도는 끄고 그래프의 `llm_retry`가 맡는다. 제공자 쪽 저장은 끈다(`store=False`).
+  - 프롬프트 이름: `JOB_MATCHING_PROMPT_EXTRACTION`·`_TECH_LEAD`·`_HR_AGENT`·`_SCREENING`·`_CHAIR`·`_QUESTIONS`. 이름은 미정이라 기본값이 없다.
+  - 마스킹 계약: `PIIMasker.mask(text, kind=, applicant_name=)` — 이름은 `Application`에만 있으므로 그래프가 넘긴다(제안, 계약 검토 대상).
+  - KorDoc: `JOB_MATCHING_KORDOC_NODE_PATH`·`_CLI_PATH`·`_TIMEOUT_SECONDS`(기본값 없음), `_OUTPUT`(markdown), `_OCR`(off), `_MAX_WORKERS`(1).
 - 조립: `wiring.build_policy_bundle(policy_dir)`, `wiring.build_graph(deps, settings, checkpointer)`, `wiring.open_drive_document_source(api_fallback=)`(MCP 기본 DocumentSource). 나머지 협력자의 실제 어댑터는 아직 연결 전이라, 로컬 실행은 `job_matching.demo`가 `GraphDeps` 필드마다 대역을 넣고 `demo_deps(files, **real)`로 실제 어댑터를 하나씩 바꿔 끼운다([Local Demo Batch Guide](local-demo-batch-guide.md)).
 - 화면용 결과는 `use_cases.batch_report.build_batch_report(state, synthetic=)`가 만드는 `BatchReport`(`report_version` "1")다. 보상은 레벨과 상태만, 카드 본문은 선별 지원자만 담는다. 필드 구성은 UI와 합의 전 제안이다.
 
@@ -189,7 +199,7 @@ ax-job-matching-agent/
 | `NotionWorkspace.check_connection() -> NotionStatus`, `.describe_target() -> dict[str, str]` | `infrastructure/notion/client.NotionMCPClient` | 구현 (읽기 전용) |
 | 카드 발행(`CardPublisher`) | `application/cards/publishing.CardPublishingService` + `infrastructure/notion/card_gateway.NotionMCPCardGateway` | 구현, wiring 미연결 (계약은 [Notion Card Design](../lab/docs/notion-card-design.md) §6. 지금은 임시 계약 `application/contracts.py`에 있고 `ports.py` 이관은 §7) |
 | 문서 수집(`DocumentSource.fetch(ref) -> bytes`, 임시 계약 `application/contracts.py`) | `infrastructure/drive/source.DriveDocumentSource` | 구현, wiring 미연결 (아래 Google Drive MCP) |
-| 문서 파서(`DocumentParser.parse(data, kind) -> str`, 임시 계약 `application/contracts.py`) | `infrastructure/parsers/kordoc_parser.KordocParser` | 구현, wiring 미연결 (출력 형식·OCR·제한 시간 미결, [KorDoc Parser Guide](kordoc-parser-guide.md)) |
+| 문서 파서(`DocumentParser.parse(data, kind) -> str`, 임시 계약 `application/contracts.py`) | `infrastructure/parsers/kordoc_parser.KordocParser` | 구현, 운영 조립 연결 (Markdown·OCR 끔으로 합의, 제한 시간·워커 수 미결, [KorDoc Parser Guide](kordoc-parser-guide.md)) |
 | tracing | — | 예정 (해당 기능 PR에서 포트 추가) |
 | 체크포인트 (포트 없음, LangGraph `BaseCheckpointSaver`) | `InMemorySaver` / `infrastructure/checkpoint/postgres` (`AsyncPostgresSaver`) | 구현 (아래 체크포인트) |
 
@@ -304,7 +314,9 @@ ax-job-matching-agent/
 - 문서 파서 선택과 연동 방식, 글자 추출 실패 기준의 값(평가 정책의 `min_text_chars`)
 - API 형태 (배치 실행, 재선별, 결과 조회)와 평가 결과 판 식별 방식
 - Notion 카드에서 뒤로 미룬 것 — [Notion Card Design](../lab/docs/notion-card-design.md) §8. 속성 15개, 본문 여덟 묶음, 발행 규칙, 템플릿 위치(`application/`)는 그 문서로 확정했다
-- LLM 호출 포트와 모델 이름의 자리 (환경변수 또는 프롬프트 config) — 평가 노드가 모델을 받는 방법
+- Langfuse 프롬프트 이름(평가자 둘·Screening·Chair·질문)과 등록 상태
+- 마스킹 잔여 위험 — 이름표 없이 쓴 다른 사람 이름·주소, 개인 계정이 드러나는 링크(GitHub 등)를 가릴지. 지금은 규칙 기반이고 링크는 근거라 남긴다
+- 근거 추출 프롬프트의 담당과 변수(`posting`, `criteria`, `document_kind`, `document`, `known_fact_ids`, `feedback`)
 - 루브릭 문구(등급 설명·기준 정의)의 자리와 `rubric_version`의 관계
 - 트랙 분류 기준 — 지금은 접수 때 들어온 값을 그대로 쓴다
 - 가능 점수 범위가 겹칠 때의 선별 처리, 검토 필요 기준을 범위에 넣는 방식

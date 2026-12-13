@@ -135,7 +135,7 @@ class Parser:
 class Masker:
     seen_raw: int = 0
 
-    async def mask(self, text: str, *, kind) -> str:
+    async def mask(self, text: str, *, kind, applicant_name: str) -> str:
         self.seen_raw += PHONE in text
         return text.replace(PHONE, "[연락처]")
 

@@ -60,14 +60,19 @@ def build_applicant_graph(
 ) -> CompiledStateGraph:
     consensus_graph = build_consensus_graph(deps, settings)
 
-    async def masked_document(ref: str, kind: DocKind) -> Document:
+    async def masked_document(ref: str, kind: DocKind, name: str) -> Document:
         """Fetch → parse → mask. Raw bytes and unmasked text stay local."""
         data, _ = await call(settings.io_retry, deps.sleep, deps.documents.fetch, ref)
         text, _ = await call(
             settings.io_retry, deps.sleep, deps.parser.parse, data, kind=kind
         )
         masked, _ = await call(
-            settings.io_retry, deps.sleep, deps.masker.mask, text, kind=kind
+            settings.io_retry,
+            deps.sleep,
+            deps.masker.mask,
+            text,
+            kind=kind,
+            applicant_name=name,
         )
         return Document(kind=kind, text=masked, masked=True)
 
@@ -119,7 +124,7 @@ def build_applicant_graph(
             "salary_status": "pending",
         }
         try:
-            resume = await masked_document(app.resume_ref, "이력서")
+            resume = await masked_document(app.resume_ref, "이력서", app.name)
         except RetryExhausted as e:
             return base | _issue("파싱", f"이력서 수집·파싱 실패 ({e.error_type})", e)
         try:
@@ -224,7 +229,7 @@ def build_applicant_graph(
         record, unknown = state["supplement"], unknown_criteria(state)
         app = state["application"]
         try:
-            portfolio = await masked_document(app.portfolio_ref, "포트폴리오")
+            portfolio = await masked_document(app.portfolio_ref, "포트폴리오", app.name)
             ledger, extraction = await extract_into(state, state["ledger"], portfolio)
         except (RetryExhausted, LedgerRejected, ValidationError):
             # Keep the existing evaluation; a failed supplement adds nothing.

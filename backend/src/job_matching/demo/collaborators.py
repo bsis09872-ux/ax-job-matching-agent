@@ -72,7 +72,7 @@ class DemoParser:
 class DemoMasker:
     """PIIMasker that removes the synthetic phone number."""
 
-    async def mask(self, text: str, *, kind) -> str:
+    async def mask(self, text: str, *, kind, applicant_name: str) -> str:
         return text.replace(DEMO_PHONE, "[연락처]")
 
 

@@ -1,7 +1,7 @@
 # KorDoc Parser Guide
 
 지원서 PDF에서 글자를 꺼내는 KorDoc 어댑터(`infrastructure/parsers/kordoc_parser.py`)의 실행 환경과 미결 사항이다.
-어댑터는 구현됐지만 wiring에는 연결하지 않았다. 그래프 테스트는 계속 Mock 파서로 돈다.
+운영 조립(`wiring.open_evaluation_deps`)이 `wiring.build_kordoc_parser`로 이 어댑터를 쓴다. 그래프 테스트는 계속 Mock 파서로 돈다.
 
 ## 1. 구성
 
@@ -46,7 +46,7 @@ async with KordocParser(settings) as parser:
 - 워커에는 최소 환경변수(PATH, 임시 폴더, 사용자 폴더 등)와 `KORDOC_OFFLINE=1`만 넘긴다. API 키·토큰은 넘기지 않는다.
 - PDF 바이트는 어댑터 전용 임시 폴더(`job-matching-kordoc-*`)에 `input.pdf`로 쓰고, 파싱이 끝나면 바로 지운다. 남은 것은 `aclose()`에서 폴더째 지운다. 원본 파일 이름은 쓰지 않는다.
 - 오류는 고정 문구다: `ParserUnavailable`(Node·엔진 없음/시작 실패), `ParserTimeout`, `DocumentUnreadable`(PDF 아님, 빈 입력, 상한 초과, KorDoc가 읽지 못함), `ParserFailed`(그 밖). 엔진 출력·stderr·경로·본문은 담지 않는다.
-- 운영 설정 이름은 wiring PR에서 정한다. 제안: `KORDOC_NODE_PATH`, `KORDOC_CLI_PATH`, `KORDOC_OUTPUT`, `KORDOC_TIMEOUT_SECONDS`, `KORDOC_MAX_WORKERS`, `KORDOC_OCR`. 경로가 비어 있으면 기본값으로 대체하지 않고 실행을 멈춘다.
+- 운영 설정(`shared.config.KordocRuntimeSettings`): `JOB_MATCHING_KORDOC_NODE_PATH`, `JOB_MATCHING_KORDOC_CLI_PATH`, `JOB_MATCHING_KORDOC_TIMEOUT_SECONDS`는 기본값이 없어 비어 있으면 실행을 멈춘다. `JOB_MATCHING_KORDOC_OUTPUT`(기본 markdown), `JOB_MATCHING_KORDOC_OCR`(기본 off), `JOB_MATCHING_KORDOC_MAX_WORKERS`(기본 1). 엔진 SDK가 쓸 수 있는 `KORDOC_*`와 겹치지 않게 `JOB_MATCHING_` 접두사를 붙였다. 상대 경로는 저장소 루트 기준이다.
 
 ## 4. 테스트
 
@@ -75,8 +75,8 @@ uv run --locked pytest backend/tests/unit/infrastructure/parsers/test_kordoc_eng
 
 ## 6. 미결 (결정 필요)
 
-1. **출력 형식** (`output`): markdown 그대로 / `plain`(PDF에서는 markdown과 같음) / 페이지 표시(`<!-- page N -->`). 페이지 표시는 근거를 페이지까지 추적할 수 있지만, 페이지 경계를 넘는 인용은 표시 줄 때문에 원문 포함 검사에 실패할 수 있다.
-2. **OCR 정책**: 지금은 끔. 스캔본 이력서를 받을지, 받으면 `auto`로 둘지와 시간 예산.
+1. ~~출력 형식~~ → **Markdown으로 합의**(운영 기본값). 참고: markdown 그대로 / `plain`(PDF에서는 markdown과 같음) / 페이지 표시(`<!-- page N -->`). 페이지 표시는 근거를 페이지까지 추적할 수 있지만, 페이지 경계를 넘는 인용은 표시 줄 때문에 원문 포함 검사에 실패할 수 있다.
+2. **OCR 정책**: 기본 끔으로 합의. 스캔본 이력서를 받을지, 받으면 `auto`로 둘지와 시간 예산.
 3. **제한 시간·워커 수**: 문서 한 건 제한 시간, 재시도(`GraphSettings.io_retry`)와의 관계, 동시 워커 수.
 4. **`kind`의 영향**: 이력서·포트폴리오를 같은 옵션으로 읽는다. 포트폴리오에만 OCR을 켤지 등.
 5. **읽지 못하는 문서와 `min_text_chars`**: KorDoc가 읽지 못하면 예외(그래프에서 재시도 뒤 `SystemIssue(파싱)`), 읽었지만 글자가 없으면 `""`(근거 장부의 `min_text_chars` 검사가 `글자 추출 실패`로 처리). 읽지 못한 경우도 `""`로 돌려 같은 경로로 보낼지.

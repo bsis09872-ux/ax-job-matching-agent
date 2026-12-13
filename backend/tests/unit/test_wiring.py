@@ -226,3 +226,174 @@ def test_drive_document_source_is_assembled_mcp_first(monkeypatch):
     from job_matching.infrastructure.drive.source import DriveDocumentSource
 
     assert isinstance(source, DriveDocumentSource)
+
+
+LLM_ENV = {
+    "JOB_MATCHING_LLM_PROVIDER": "openai",
+    "JOB_MATCHING_LLM_MODEL": "gpt-6-luna",
+    "JOB_MATCHING_LLM_REASONING_EFFORT": "medium",
+    "OPENAI_API_KEY": "sk-test-not-real",
+}
+PROMPT_ENV = {
+    f"JOB_MATCHING_PROMPT_{k}": f"fake-{k.lower()}"
+    for k in ("EXTRACTION", "TECH_LEAD", "HR_AGENT", "SCREENING", "CHAIR", "QUESTIONS")
+}
+
+
+def test_llm_settings_name_every_missing_value(monkeypatch):
+    from job_matching.shared.config import LLMSettings
+
+    with pytest.raises(ConfigurationError) as e:
+        LLMSettings().require()
+    for name in LLM_ENV:
+        assert name in str(e.value)
+    for k, v in LLM_ENV.items():
+        monkeypatch.setenv(k, v)
+    settings = LLMSettings()
+    assert settings.require() == ("openai", "gpt-6-luna", "medium", "sk-test-not-real")
+    assert "sk-test-not-real" not in repr(settings)
+    monkeypatch.setenv("JOB_MATCHING_LLM_PROVIDER", "other")
+    with pytest.raises(ValueError):
+        LLMSettings()
+
+
+def test_prompt_names_have_no_defaults(monkeypatch):
+    from job_matching.shared.config import PromptNames
+
+    monkeypatch.setenv("JOB_MATCHING_PROMPT_CHAIR", " ")
+    with pytest.raises(ConfigurationError) as e:
+        PromptNames().require()
+    assert "JOB_MATCHING_PROMPT_CHAIR" in str(e.value)
+    for k, v in PROMPT_ENV.items():
+        monkeypatch.setenv(k, v)
+    assert PromptNames().require()["tech_lead"] == "fake-tech_lead"
+
+
+def test_kordoc_defaults_are_markdown_and_ocr_off_but_paths_are_required(monkeypatch):
+    from job_matching.shared.config import KordocRuntimeSettings
+
+    settings = KordocRuntimeSettings()
+    assert (settings.output, settings.ocr, settings.max_workers) == (
+        "markdown",
+        "off",
+        1,
+    )
+    with pytest.raises(ConfigurationError) as e:
+        settings.require()
+    assert "JOB_MATCHING_KORDOC_NODE_PATH" in str(e.value)
+    assert "JOB_MATCHING_KORDOC_TIMEOUT_SECONDS" in str(e.value)
+
+
+def kordoc_settings(tmp_path):
+    from job_matching.shared.config import KordocRuntimeSettings
+
+    node, cli = tmp_path / "node", tmp_path / "cli.js"
+    return KordocRuntimeSettings(node_path=node, cli_path=cli, timeout_seconds=20)
+
+
+def test_kordoc_parser_is_built_from_settings(tmp_path):
+    parser = wiring.build_kordoc_parser(kordoc_settings(tmp_path))
+    s = parser._settings
+    assert (s.output, s.ocr, s.timeout_seconds) == ("markdown", "off", 20)
+    assert s.node == tmp_path / "node"
+
+
+def test_model_collaborators_use_the_named_prompts(monkeypatch):
+    from job_matching.application.graph.judges import Judge, Reviewer
+    from job_matching.application.graph.questions import QuestionDrafter
+    from job_matching.shared.config import LLMSettings, PromptNames
+
+    for k, v in {**LLM_ENV, **PROMPT_ENV}.items():
+        monkeypatch.setenv(k, v)
+    model = wiring.build_chat_model(LLMSettings())
+    assert model.model_name == "gpt-6-luna"
+    fields = wiring.build_model_collaborators(PromptNames(), object(), model)
+    tech, hr = fields["evaluators"]["Tech Lead"], fields["evaluators"]["HR Agent"]
+    assert isinstance(tech, Judge) and (tech.who, tech._prompt_name) == (
+        "Tech Lead",
+        "fake-tech_lead",
+    )
+    assert hr._prompt_name == "fake-hr_agent"
+    assert isinstance(fields["reviewer"], Reviewer)
+    assert isinstance(fields["questions"], QuestionDrafter)
+    assert fields["extractor"]._prompt_name == "fake-extraction"
+
+
+def test_evaluation_deps_check_settings_before_opening_anything(monkeypatch, tmp_path):
+    import asyncio
+
+    from job_matching.shared.config import LLMSettings, PromptNames
+
+    opened = []
+    monkeypatch.setattr(
+        wiring, "open_drive_document_source", lambda **k: opened.append(k)
+    )
+
+    async def scenario():
+        async with wiring.open_evaluation_deps(
+            publisher=object(),
+            salary=object(),
+            prompts=object(),
+            llm=LLMSettings(),
+            names=PromptNames(),
+            kordoc=kordoc_settings(tmp_path),
+            api_fallback=False,
+        ):
+            pass
+
+    with pytest.raises(ConfigurationError):
+        asyncio.run(scenario())
+    assert opened == []
+
+
+def test_evaluation_deps_assemble_production_fields(monkeypatch, tmp_path):
+    import asyncio
+    from contextlib import asynccontextmanager
+
+    from job_matching.infrastructure.parsers.kordoc_parser import KordocParser
+    from job_matching.shared.config import LLMSettings, PromptNames
+
+    for k, v in {**LLM_ENV, **PROMPT_ENV}.items():
+        monkeypatch.setenv(k, v)
+    events = []
+
+    @asynccontextmanager
+    async def drive(**kwargs):
+        events.append(("drive", kwargs["api_fallback"]))
+        yield "documents"
+
+    async def start(self):
+        events.append("kordoc start")
+
+    async def aclose(self):
+        events.append("kordoc close")
+
+    monkeypatch.setattr(wiring, "open_drive_document_source", drive)
+    monkeypatch.setattr(KordocParser, "start", start)
+    monkeypatch.setattr(KordocParser, "aclose", aclose)
+    publisher, salary = object(), object()
+
+    async def scenario():
+        async with wiring.open_evaluation_deps(
+            publisher=publisher,
+            salary=salary,
+            prompts=object(),
+            llm=LLMSettings(),
+            names=PromptNames(),
+            kordoc=kordoc_settings(tmp_path),
+            api_fallback=True,
+        ) as deps:
+            events.append("run")
+            return deps
+
+    deps = asyncio.run(scenario())
+    assert events == [("drive", True), "kordoc start", "run", "kordoc close"]
+    assert deps.documents == "documents"
+    assert isinstance(deps.parser, KordocParser)
+    from job_matching.application.evidence import FactExtractor
+    from job_matching.infrastructure.privacy.rule_masker import RuleBasedMasker
+
+    assert isinstance(deps.masker, RuleBasedMasker)
+    assert isinstance(deps.extractor, FactExtractor)
+    assert (deps.publisher, deps.salary) == (publisher, salary)
+    assert set(deps.evaluators) == {"Tech Lead", "HR Agent"}
