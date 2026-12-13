@@ -36,8 +36,17 @@ if TYPE_CHECKING:
     from starlette.types import ASGIApp
 
     from job_matching.application.contracts import CardPublisher, DocumentSource
+    from job_matching.application.evidence_exploration import (
+        ExplorationSettings,
+        MaskedDocuments,
+    )
+    from job_matching.application.graph.exploration import (
+        FactClassifier,
+        GraphExploration,
+    )
     from job_matching.application.graph.runtime import GraphDeps, GraphSettings
     from job_matching.application.use_cases.policies import PolicyBundle
+    from job_matching.infrastructure.deep_agents.explorer import AgentFactory
     from job_matching.infrastructure.drive.google_drive_mcp import Approver
     from job_matching.infrastructure.parsers.kordoc_parser import KordocParser
 
@@ -59,11 +68,77 @@ def build_policy_provider(settings: Settings) -> PolicyProvider:
 
 
 def build_evidence_explorer(settings: Settings) -> EvidenceExplorer:
+    """The stand-alone explorer port: Null when disabled. An enabled run connects
+    exploration to the graph through build_graph_exploration instead."""
     if not settings.deep_agent_enabled:
         return NullEvidenceExplorer()
     raise ConfigurationError(
-        "Deep Agent exploration is enabled but no Deep Agents adapter is installed"
+        "Deep Agent exploration is enabled: it is connected through "
+        "build_graph_exploration, not a stand-alone explorer"
     )
+
+
+def build_graph_exploration(
+    *,
+    names: PromptNames,
+    prompts: PromptProvider,
+    model: "BaseChatModel",
+    exploration_settings: "ExplorationSettings | None" = None,
+    classify: "FactClassifier | None" = None,
+    agent_factory: "AgentFactory | None" = None,
+) -> "GraphExploration":
+    """GraphDeps.exploration for a run with JOB_MATCHING_DEEP_AGENT_ENABLED=true.
+
+    Every undecided piece must be given: the exploration settings (call
+    conditions, eligible criteria, limits, budget, timeout), the fact
+    classifier (fact kind and criterion links of explored evidence), the
+    explorer prompt name and the Deep Agents SDK (the deep-agents extra) unless
+    an agent factory is given. Anything missing raises ConfigurationError that
+    names all of it; nothing falls back. Building sends no request.
+
+    The explorer is built per applicant over that applicant's masked documents.
+    """
+    from job_matching.application.graph.exploration import GraphExploration
+    from job_matching.infrastructure.deep_agents.explorer import (
+        DeepAgentEvidenceExplorer,
+    )
+    from job_matching.infrastructure.deep_agents.sdk import deep_agent_factory
+
+    missing: list[str] = []
+    if exploration_settings is None:
+        missing.append(
+            "exploration settings (call conditions, limits, budget, timeout; "
+            "no agreed policy source yet)"
+        )
+    if classify is None:
+        missing.append(
+            "fact classifier (fact kind and criterion links of explored "
+            "evidence; not agreed yet)"
+        )
+    if not names.explorer:
+        missing.append("JOB_MATCHING_PROMPT_EXPLORER")
+    factory = agent_factory
+    if factory is None:
+        try:
+            factory = deep_agent_factory(model)
+        except RuntimeError:
+            missing.append("deep-agents extra (uv sync --extra deep-agents)")
+    if missing:
+        raise ConfigurationError(
+            "JOB_MATCHING_DEEP_AGENT_ENABLED is true but Deep Agent exploration "
+            f"is missing: {'; '.join(missing)}"
+        )
+    prompt_name = names.explorer
+
+    def explorer_for(documents: "MaskedDocuments") -> EvidenceExplorer:
+        return DeepAgentEvidenceExplorer(
+            documents=documents,
+            prompts=prompts,
+            prompt_name=prompt_name,
+            agent_factory=factory,
+        )
+
+    return GraphExploration(exploration_settings, explorer_for, classify)
 
 
 def build_prompt_provider(settings: Settings) -> PromptProvider:
@@ -98,14 +173,20 @@ def build_run_tracer(settings: Settings) -> RunTracer:
     return langfuse_run_tracer(_langfuse_client(settings))
 
 
-async def require_prompts(names: PromptNames, prompts: PromptProvider) -> None:
+async def require_prompts(
+    names: PromptNames, prompts: PromptProvider, *, explorer: bool = False
+) -> None:
     """Fetch every managed prompt once before any document is opened.
 
     A prompt that is not registered (the extraction prompt is still being
     written) stops the run with the variable that names it, instead of each
     applicant ending with a system issue. Nothing is created or registered.
+    The explorer prompt is fetched only when exploration is connected.
     """
-    for field, name in names.require().items():
+    required = names.require()
+    if explorer:
+        required["explorer"] = names.require_explorer()
+    for field, name in required.items():
         try:
             await asyncio.to_thread(prompts.get, name)
         except PromptUnavailable:
@@ -360,6 +441,7 @@ async def open_evaluation_deps(
     kordoc: KordocRuntimeSettings,
     api_fallback: bool,
     approver: "Approver | None" = None,
+    deep_agent_enabled: bool = False,
 ) -> AsyncIterator["GraphDeps"]:
     """Production GraphDeps: Drive (MCP first) → KorDoc → rule-based masking →
     model extraction, evaluators, reviewer and questions; salary as given.
@@ -368,12 +450,25 @@ async def open_evaluation_deps(
     writes are approved), so a run never writes to Notion by default. Nothing
     falls back to a demo stand-in. Settings are checked before Drive or KorDoc
     is opened.
+
+    Deep Agent exploration stays disconnected unless ``deep_agent_enabled``
+    (JOB_MATCHING_DEEP_AGENT_ENABLED). Its settings and fact classifier have no
+    agreed source yet, so an enabled run stops here with a ConfigurationError
+    naming what is missing instead of running without them.
     """
     from job_matching.application.graph.runtime import GraphDeps
     from job_matching.infrastructure.privacy.rule_masker import RuleBasedMasker
 
-    await require_prompts(names, prompts)
-    model_fields = build_model_collaborators(names, prompts, build_chat_model(llm))
+    model = build_chat_model(llm) if deep_agent_enabled else None
+    exploration = (
+        build_graph_exploration(names=names, prompts=prompts, model=model)
+        if deep_agent_enabled
+        else None
+    )
+    await require_prompts(names, prompts, explorer=exploration is not None)
+    model_fields = build_model_collaborators(
+        names, prompts, model or build_chat_model(llm)
+    )
     parser = build_kordoc_parser(kordoc)
     async with (
         open_drive_document_source(
@@ -387,5 +482,6 @@ async def open_evaluation_deps(
             masker=RuleBasedMasker(),
             salary=salary,
             publisher=publisher,
+            exploration=exploration,
             **model_fields,
         )

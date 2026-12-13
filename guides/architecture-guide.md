@@ -24,12 +24,13 @@ ax-job-matching-agent/
 │   │   │   ├── tracing.py                       구현 (RunTracer 포트, 기본 NoTracing)
 │   │   │   ├── card.py, card.md.j2              구현 (카드 렌더러와 템플릿)
 │   │   │   ├── deep_agent.py                    구현
-│   │   │   ├── evidence_exploration.py          구현 (Deep Agent 조건부 호출·재검증, 그래프 미연결 · 기본 비활성)
+│   │   │   ├── evidence_exploration.py          구현 (Deep Agent 조건부 호출·재검증, 기본 비활성)
 │   │   │   ├── contracts.py                     임시 계약 (미합의 포트 — 합의되면 ports.py로)
 │   │   │   ├── models/salary.py                 구현 (보상 재조회 정보 SalaryRetry — 상태는 domain의 salary_status)
 │   │   │   ├── cards/                           구현 (models.py, publishing.py — 발행 규칙, 본문은 card.py)
 │   │   │   ├── graph/                           구현 (batch.py, applicant.py, consensus.py, state.py, runtime.py,
-│   │   │   │                                          judges.py — 평가자·충돌 검토, questions.py — 예상 질문, wiring 미연결)
+│   │   │   │                                          judges.py — 평가자·충돌 검토, questions.py — 예상 질문, wiring 미연결,
+│   │   │   │                                          exploration.py — Deep Agent 탐색 연결, 기본 비활성)
 │   │   │   └── use_cases/                       구현 (policies.py, batch.py, batch_report.py — 화면용 결과 JSON,
 │   │   │                                              batch_status.py — 저장된 배치 상태 읽기)
 │   │   ├── infrastructure/
@@ -43,7 +44,7 @@ ax-job-matching-agent/
 │   │   │   ├── private/policy_loader.py         구현
 │   │   │   ├── langfuse/                        구현 (prompts.py, client.py · tracing.py — 메타데이터만 보내는 실행 추적, 기본 꺼짐)
 │   │   │   ├── deep_agents/                     구현 (null_explorer.py — 기본, explorer.py · sdk.py — Deep Agents 어댑터,
-│   │   │   │                                          wiring 미연결, 기본 비활성)
+│   │   │   │                                          기본 비활성, 켜면 설정 출처 합의 전까지 시작 차단)
 │   │   │   ├── parsers/kordoc_parser.py         구현 (KorDoc PDF 파서 — 운영 조립에서 Markdown, OCR 끔)
 │   │   │   ├── llm/openai_chat.py               구현 (OpenAI 채팅 모델, Responses API)
 │   │   │   ├── privacy/rule_masker.py           구현 (규칙 기반 개인정보 마스킹)
@@ -133,7 +134,7 @@ ax-job-matching-agent/
 ```
 
 - 그래프는 domain 함수(`consensus.*`, `eval_weights.finalize`, `ranking`, `selection`)를 노드로 잇기만 한다. 판단·점수·순위·선별 로직을 새로 두지 않는다.
-- 아직 합의되지 않은 협력자(문서 수집·파서·마스킹·근거 추출·평가자·충돌 검토·질문)는 `application/contracts.py`의 임시 Protocol로 받는다. 평가자(3.3)는 `graph/judges.py`의 `Judge`가 `EvaluatorAgent`를, Screening/Chair(3.7)는 같은 파일의 `Reviewer`가 `ConflictReviewer`를, 예상 질문(3.10)은 `graph/questions.py`의 `QuestionDrafter`가 `QuestionWriter`를 구현한다(모델과 프롬프트를 주입받는다. wiring의 `build_model_collaborators`가 셋에 같은 모델을 넣는다). Deep Agent(3.9)는 연결 지점만 있고, 그래프 테스트는 Mock으로 돈다.
+- 아직 합의되지 않은 협력자(문서 수집·파서·마스킹·근거 추출·평가자·충돌 검토·질문)는 `application/contracts.py`의 임시 Protocol로 받는다. 평가자(3.3)는 `graph/judges.py`의 `Judge`가 `EvaluatorAgent`를, Screening/Chair(3.7)는 같은 파일의 `Reviewer`가 `ConflictReviewer`를, 예상 질문(3.10)은 `graph/questions.py`의 `QuestionDrafter`가 `QuestionWriter`를 구현한다(모델과 프롬프트를 주입받는다. wiring의 `build_model_collaborators`가 셋에 같은 모델을 넣는다). Deep Agent(3.9)는 `GraphDeps.exploration`이 있을 때만 합의 서브그래프에 연결된다(아래 "그래프 연결"). 기본은 `None`이고 그래프 테스트는 Mock으로 돈다.
 - 수집 → 파싱 → 마스킹은 한 노드 안에서 끝난다. 원본 PDF와 마스킹 전 텍스트는 State와 체크포인트에 들어가지 않는다.
 - 시스템 원인은 `SystemIssue`로 남고 그 지원자는 `finalize`로 바로 간다(Unknown·0점으로 바꾸지 않음). 출력 검증·장부 검증 실패는 `output_fix_attempts`만큼 다시 요청한 뒤 시스템 원인이 된다.
 - 포트폴리오 보충 뒤에는 Unknown 기준만 합의에 다시 들어가고, 회차는 이어서 센다.
@@ -187,7 +188,7 @@ ax-job-matching-agent/
 - 모든 계약은 알 수 없는 필드를 거부한다. 등급, 점수, 순위, 선별, 발행 필드는 없다.
 - 반환 근거는 domain의 근거 장부 검증을 통과해야 반영된다. 쓸 근거가 없으면 Unknown 또는 검토 필요 상태를 그대로 둔다.
 - 비활성(기본)일 때는 `NullEvidenceExplorer`가 `disabled`를 돌려주므로 그래프는 Deep Agent 없이 끝까지 돈다.
-- SDK 어댑터는 `infrastructure/deep_agents/explorer.py`의 `DeepAgentEvidenceExplorer`다 (구현, **wiring 미연결, 기본 비활성**). `deepagents`는 선택 의존성 `deep-agents`(`uv sync --extra deep-agents`)로만 설치되고, `sdk.deep_agent_factory(model)`이 지연 import한다. 기본 설치와 CI에는 들어가지 않는다.
+- SDK 어댑터는 `infrastructure/deep_agents/explorer.py`의 `DeepAgentEvidenceExplorer`다 (구현, **기본 비활성**, 그래프 연결은 아래 "그래프 연결"). `deepagents`는 선택 의존성 `deep-agents`(`uv sync --extra deep-agents`)로만 설치되고, `sdk.deep_agent_factory(model)`이 지연 import한다. 기본 설치와 CI에는 들어가지 않는다.
   - 도구는 요청한 지원자의 허용 문서(`allowed_documents`)만 읽는 `list_documents`·`read_document`·`search_documents` 셋뿐이다. 문서는 주입한 `MaskedDocumentSource`에서 요청의 `application_id`로만 꺼내고, 마스킹되지 않은 문서가 있으면 모델을 부르지 않고 `failed`로 끝낸다. SDK가 붙이는 todo·파일·셸·서브에이전트 도구는 `ExplorationGuard` 미들웨어가 모델에 보이지 않게 하고, 호출되면 `failed`로 끝낸다.
   - 예산: 모델 호출과 도구 호출을 각각 한 step으로 센다. 토큰은 모델이 보고한 `usage_metadata.total_tokens`의 합이고, 보고가 없으면 `failed`(fail-closed). 시간은 탐색 전체에 건다. 한도를 넘으면 `budget_exhausted`, 모델·도구·프롬프트·범위 오류는 `failed`이며 note는 고정 문구다(문서 원문·비밀값 없음).
   - 반환 근거는 허용 문서의 원문에 글자 그대로 있는 인용만 남긴다. 그 뒤에도 그래프의 `usable_evidence`와 domain 근거 장부 검증을 거친다.
@@ -195,14 +196,31 @@ ax-job-matching-agent/
   - 협의 항목: 호출 조건·횟수, 예산 값과 그 정책 파일 위치, 허용 도구 목록, step 정의, 프롬프트 이름·변수, 문서 참조(`document_ref`) 형식과 `MaskedDocumentSource`의 포트 승격 여부.
 - 실행 시간·토큰·비용 추적은 `RunTracer`(`application/tracing.py`)로 기록한다. 유스케이스가 그래프 실행마다 tracer의 config(callbacks·metadata)를 붙이고 끝나면 flush한다. 기본은 `NoTracing`이고, Langfuse 어댑터는 입력·출력·오류 메시지를 보내지 않는다([Langfuse Guide](langfuse-guide.md) §8).
 
-### Deep Agent 조건부 호출 — `application/evidence_exploration.py` (구현, 그래프 · wiring 미연결 · 기본 비활성)
+### Deep Agent 조건부 호출 — `application/evidence_exploration.py` (구현, 기본 비활성)
 
 - `decide(case, settings, used)`는 결정론적 함수다. 트리거 허용 → 대상 기준 → 근거 부족(연결된 사실 수 ≤ `max_linked_facts`) → 지원자별 호출 한도 → 배치 호출 한도 → 배치 토큰 예산 순서로 검사하고, 모두 통과할 때만 `explore`를 돌려준다. 트리거 후보는 사실 충돌·해석 충돌·정보 부족·unknown·검토 필요이며, 정책 충돌·시스템 오류는 `ROUTES`대로 사람 확인·재처리로 가므로 후보에서 뺐다.
 - `ExplorationSettings`는 `GraphSettings`처럼 기본값이 없다. 값은 모두 주입해야 하고, `ConditionalExplorer(explorer)`처럼 설정 없이 만들면 어떤 경우에도 탐색기를 부르지 않는다(`disabled`).
-- `ExplorationQuota`(배치당 하나)는 호출 전에 호출 1회와 `budget.max_tokens`를 예약하고, 끝나면 보고된 토큰으로 정산한다. 오류·시간 초과처럼 사용량을 모르면 예약분을 그대로 쓴 것으로 본다. `disabled` 응답은 환불한다. 메모리에만 있어 체크포인트에서 재개하면 새로 시작한다.
+- `ExplorationQuota`(배치당 하나)는 호출 전에 호출 1회와 `budget.max_tokens`를 예약하고, 끝나면 보고된 토큰으로 정산한다. 오류·시간 초과처럼 사용량을 모르면 예약분을 그대로 쓴 것으로 본다. `disabled` 응답은 환불한다. 잠금이 있어 State에 넣지 않고 프로세스 메모리에 둔다. 체크포인트 재개 때는 그래프가 State의 기록으로 다시 채운다(아래).
 - 반환 근거는 포트 구현을 믿지 않고 다시 검증한다: 요청이 이 지원자의 것인지, `usable_evidence` 통과(FOUND·예산 안·허용 문서), 이 지원자의 마스킹된 문서가 있는지, 인용이 원문에 글자 그대로 있는지. 하나라도 어긋나면 버리고 `rejected`로 센다. 남는 근거가 없으면 기준 상태는 그대로다. 탐색기의 note는 넘기지 않는다(고정 문구만).
 - 문서 참조 형식이 정해지기 전까지 `LedgerDocuments`는 근거 장부의 서류 종류(이력서·포트폴리오)를 참조로 쓴다.
 - **미결정** (값을 코드로 정하지 않는다): 호출 조건(허용 트리거, 근거 부족 기준 `max_linked_facts`), 대상 기준, 지원자별·배치별 호출 한도, 토큰·비용 예산(비용은 모델 단가가 정해져야 토큰에서 환산 가능), 호출 1회 시간 제한과 `ExplorationBudget` 값, 실패 처리(재시도 vs 사람 확인, `SystemIssue`로 올릴지), 모델 선택, 배치 한도가 찼을 때 병렬 지원자 사이 배분 순서, 검증된 근거를 `Fact`로 바꿀 때의 사실 종류(`kind`)·기준 연결(`links`) 지정.
+
+### Deep Agent 그래프 연결 — `application/graph/exploration.py` (구현, 기본 비활성 · 운영 활성화 차단)
+
+- `GraphDeps.exploration: GraphExploration | None = None`. `None`(기본)이면 합의 서브그래프를 예전과 똑같이 만든다(노드 `review` 하나, State·체크포인트에 탐색 키 없음).
+- 연결되면 `review`를 나눠 Screening/Chair 메모 뒤, 소유자 재평가 전에 탐색 노드를 둔다. 각 단계가 따로 체크포인트된다.
+
+  ```text
+  detect ─▶ review(메모) ─▶ explore ─▶ reevaluate(소유자 재평가) ─▶ detect …
+  ```
+
+  지금 연결된 트리거는 재평가로 가는 충돌(사실 충돌·해석 충돌)뿐이다. `정보 부족`·`unknown`·`검토 필요`를 쓰려면 `settle` 뒤에 별도 위치가 필요하다(미결정). 판단 로직(`domain/`, `judges.py`)은 바꾸지 않았다.
+- 탐색기는 지원자마다 그 지원자 근거 장부의 마스킹 문서로 만든다(`explorer_for(LedgerDocuments(지원자, 장부))`). 재검증(`verify`)도 같은 문서로 한다. 다른 지원자의 문서는 볼 수 없고, 그 글을 인용하면 버린다.
+- 검증된 근거는 주입한 사실 분류기(`classify(case, evidence) -> FactLabel(kind, links)`)로 사실 종류와 기준 연결을 받아, 기존 번호 다음의 새 F 번호로 장부에 더한다. 장부를 새로 만들어 domain 검증을 다시 통과해야 하며, 기존 사실과 번호는 바뀌지 않는다. 검증에 실패하면 장부는 그대로이고 `rejected`로 남는다. 새 번호는 그 기준의 `ConflictReview.evidence_ids`에 붙어 소유자 재평가 요청으로 간다(domain 변경 없음). 등급은 소유자만 다시 매긴다.
+- 결정마다 `ExplorationRecord`(지원자·회차·기준·결정·상태·호출 수·청구 토큰·추가된 사실 ID·고정 문구, 원문 없음)를 지원자 State `explorations`에 덧붙인다(체크포인트 허용 타입에 등록). 배치 그래프는 프로세스에서 처음 지원자를 돌릴 때 체크포인트(지원자 서브그래프 State 포함)의 기록으로 배치 `ExplorationQuota`를 채우므로, 재개해도 호출·토큰 수를 0부터 세지 않는다. 이미 기록된 탐색(같은 지원자·회차·기준)은 다시 부르지 않는다. 한계: 기록 전에 프로세스가 죽은 호출의 사용량은 남지 않는다. 여러 워커 사이 공유는 §7의 DB 잠금 문제와 같다.
+- 추적: 탐색기는 `explore` 노드 안에서 돌기 때문에 그 노드의 RunnableConfig(콜백·메타데이터)가 LangChain 실행 문맥으로 에이전트까지 전달된다. 기존 `RunTracer`가 같은 메타데이터 전용 규칙으로 기록하며 탐색용 추적 경로는 따로 없다.
+- **활성화 차단**: `JOB_MATCHING_DEEP_AGENT_ENABLED=true`이면 `wiring.build_graph_exploration`이 탐색 설정(`ExplorationSettings`), 사실 분류기, 프롬프트 이름(`JOB_MATCHING_PROMPT_EXPLORER`, 켜졌을 때만 필수), `deep-agents` extra(에이전트 팩토리를 주입하지 않을 때)를 모두 요구하고, 빠진 것을 전부 적은 `ConfigurationError`로 멈춘다. 대체값은 없다. 운영 경로(`open_evaluation_deps`)에는 탐색 설정과 분류기의 합의된 출처가 아직 없어서 켜면 항상 Drive·KorDoc·프롬프트 조회 전에 멈춘다. 테스트는 합성 값을 주입한다.
+- 남은 결정: 탐색 설정 값과 그 정책 파일(이름·위치·`PolicyBundle` 포함 여부), 사실 분류 규칙(누가 kind·links를 정하는지 — 탐색기 제안 스키마 확장은 계약 변경), 탐색기 프롬프트 이름·변수와 Langfuse 등록, 실패(`failed`·`budget_exhausted`) 처리, 모델, 다른 트리거의 호출 위치, 배치 한도가 찼을 때 병렬 지원자 사이 배분.
 
 ## 4. 포트와 Public/Private 연결 — `application/ports.py` (구현)
 
@@ -210,7 +228,7 @@ ax-job-matching-agent/
 |---|---|---|
 | `PolicyProvider.load(name) -> PolicyDocument` | `infrastructure/private/policy_loader.FilePolicyProvider` | 구현 |
 | `PromptProvider.get(name) -> Prompt` | `infrastructure/langfuse/prompts.LangfusePromptProvider` | 구현 |
-| `EvidenceExplorer.explore(request) -> EvidenceFindings` | `NullEvidenceExplorer` / `infrastructure/deep_agents/explorer.DeepAgentEvidenceExplorer` | Null 구현(기본), 어댑터 구현 · wiring 미연결 |
+| `EvidenceExplorer.explore(request) -> EvidenceFindings` | `NullEvidenceExplorer` / `infrastructure/deep_agents/explorer.DeepAgentEvidenceExplorer` | Null 구현(기본), 어댑터 구현 · 그래프 연결(`GraphDeps.exploration`), 운영 활성화는 설정 출처 합의 전까지 차단 |
 | `SalaryReference.salary_band(years, base_pay) -> SalaryCheck` | `infrastructure/salary_mcp/client.SalaryMCPClient` | 구현 |
 | `NotionWorkspace.check_connection() -> NotionStatus`, `.describe_target() -> dict[str, str]` | `infrastructure/notion/client.NotionMCPClient` | 구현 (읽기 전용) |
 | 카드 발행(`CardPublisher`) | `application/cards/publishing.CardPublishingService` + `infrastructure/notion/card_gateway.NotionMCPCardGateway` | 구현, `wiring.build_card_publisher`로 연결(`evaluate --publisher notion`) (계약은 [Notion Card Design](../lab/docs/notion-card-design.md) §6. 지금은 임시 계약 `application/contracts.py`에 있고 `ports.py` 이관은 §7) |
@@ -300,7 +318,7 @@ ax-job-matching-agent/
   - LLM 출력은 Pydantic 모델로 검증한 뒤 State에 넣는다. 검증 실패가 남으면 시스템 원인으로 기록한다.
   - 모든 등급·이의·질문은 근거 장부의 근거 ID를 가리킨다.
 - 체크포인트 직렬화 허용 타입 목록은 스키마 모듈 경로를 기준으로 등록한다. 공통 타입은 `domain.state.CHECKPOINT_TYPES`, 그래프 전용 키의 타입은 `application.graph.state.CHECKPOINT_TYPES`가 더한다.
-- 그래프만 쓰는 키(`focus`, `salary_retry`, `salary_retries`, `policy_versions`)는 `application/graph/state.py`의 하위 State에 둔다. 공통 State는 바꾸지 않는다.
+- 그래프만 쓰는 키(`focus`, `salary_retry`, `salary_retries`, `policy_versions`, 탐색이 연결됐을 때만 쓰는 `conflict_reviews`·`explorations`)는 `application/graph/state.py`의 하위 State에 둔다. 공통 State는 바꾸지 않는다.
 - 필드 정의는 코드가 기준이다. 이 문서는 필드를 옮겨 적지 않는다.
 
 ## 6. 권장 개발 영역
@@ -326,7 +344,7 @@ ax-job-matching-agent/
 - 근거 추출 노드와 기준 연결(links) 태깅의 담당
 - 지원서 원본 위치 형식 (Drive 파일 ID 등)
 - Drive 서비스 인증의 중앙화 — MCP는 폴더를 소유한 계정에서만 다운로드까지 된다. 운영 폴더를 어느 계정이 소유하고 백엔드가 어떤 인증으로 읽을지, Drive API 보완 경로를 운영에서도 켤지
-- Deep Agent 호출 조건, 횟수, 예산 값, 허용 도구, 프롬프트 이름, 문서 참조 형식 (어댑터는 구현, 그래프·wiring 연결은 후속 PR)
+- Deep Agent 호출 조건, 횟수, 예산 값, 허용 도구, 프롬프트 이름, 문서 참조 형식, 새 근거의 사실 종류·기준 연결 (어댑터·그래프 연결은 구현, 값과 출처가 정해질 때까지 운영 활성화 차단)
 - 문서 파서 선택과 연동 방식, 글자 추출 실패 기준의 값(평가 정책의 `min_text_chars`)
 - API 형태 (배치 실행, 재선별, 결과 조회)와 평가 결과 판 식별 방식 — 실행·조회·재개는 제안 구현([API Serving Guide](api-serving-guide.md)), 재선별은 유스케이스가 없어 미구현
 - Notion 카드에서 뒤로 미룬 것 — [Notion Card Design](../lab/docs/notion-card-design.md) §8. 속성 15개, 본문 여덟 묶음, 발행 규칙, 템플릿 위치(`application/`)는 그 문서로 확정했다
@@ -343,7 +361,7 @@ ax-job-matching-agent/
 
 **영민 님과 협의할 항목** (코드는 기본값 없이 주입받거나 제안 상태로 둔다)
 
-- Deep Agent 호출 정책 — 호출 조건, 대상 기준, 횟수·예산·시간 제한, 실패 처리, 모델 (`application/evidence_exploration.py`는 설정 없이는 부르지 않는다)
+- Deep Agent 호출 정책 — 호출 조건, 대상 기준, 횟수·예산·시간 제한, 실패 처리, 모델, 검증된 근거의 사실 종류·기준 연결 규칙 (그래프는 연결됐지만 설정·분류기를 주입받기 전에는 켜지지 않는다)
 - 마스킹 계약 — `PIIMasker.mask(text, kind=, applicant_name=)` (제안)
 - Tracing 프롬프트 메타데이터 — 모델 호출부(`graph/judges.py`, `graph/questions.py`, `application/evidence.py`)에서 `prompt_name`·`prompt_version`을 넘길지
 - 보상 재조회 정책 — `refresh_salary`의 append-only 결과와 카드 설계 §4-2의 관계

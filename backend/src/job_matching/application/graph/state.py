@@ -9,6 +9,8 @@ import operator
 from typing import Annotated
 
 from job_matching.application.cards.models import CardPublishRequest
+from job_matching.application.contracts import ConflictReview
+from job_matching.application.graph.exploration import ExplorationRecord
 from job_matching.application.models.salary import SalaryRetry
 from job_matching.domain.state import (
     CHECKPOINT_TYPES as DOMAIN_CHECKPOINT_TYPES,
@@ -24,6 +26,14 @@ class ApplicantGraphState(ApplicantState, total=False):
     # Criteria re-entering consensus after a portfolio supplement; empty otherwise.
     focus: list[CriterionId]
     salary_retry: SalaryRetry  # attempts and inputs of a lookup that was tried
+    # Only with Deep Agent exploration connected (GraphDeps.exploration):
+    # this round's Screening/Chair notes, handed from review to the re-grade,
+    conflict_reviews: list[ConflictReview]
+    # and every exploration decision of this applicant. Append-only by
+    # construction (the explore node writes the old list plus its records), so
+    # a resumed run keeps counting. Plain keys, not reducers: a run without
+    # exploration leaves no trace of either in State or checkpoints.
+    explorations: list[ExplorationRecord]
 
 
 class BatchGraphState(BatchState, total=False):
@@ -42,6 +52,8 @@ CHECKPOINT_TYPES = [
         for m in (
             SalaryRetry,
             CardPublishRequest,  # Send payload of the publish step
+            ConflictReview,
+            ExplorationRecord,
         )
     ),
 ]
