@@ -20,6 +20,8 @@ from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseDownload
 from httplib2 import Http
 
+from job_matching.infrastructure.mcp.errors import BoundaryError
+
 SCOPES = ["https://www.googleapis.com/auth/drive.readonly"]
 ENDPOINT = "https://drivemcp.googleapis.com/mcp/v1"
 TOKEN_URI = "https://oauth2.googleapis.com/token"
@@ -28,10 +30,6 @@ FOLDER_MIME = "application/vnd.google-apps.folder"
 SHORTCUT_MIME = "application/vnd.google-apps.shortcut"
 PDF_MIME = "application/pdf"
 MAX_BYTES = 20 * 1024 * 1024
-
-
-class BoundaryError(Exception):
-    """Configuration, identity, content or scope validation failed."""
 
 
 class AuthenticationRequired(Exception):
