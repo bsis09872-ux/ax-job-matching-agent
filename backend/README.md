@@ -8,11 +8,12 @@ import 이름은 `job_matching`, 배포 이름은 `ax-job-matching-agent`다.
 | 폴더 | 관리 대상 | 상태 |
 |---|---|---|
 | src/job_matching/domain/ | 공유 상태 스키마와 순수 판단 로직 | 스키마·점수·합의 규칙·순위·선별·보상 밴드 구현 |
-| src/job_matching/application/ | 포트, Deep Agent 계약, LangGraph 그래프, 유스케이스 | 포트·계약 구현, 그래프·유스케이스 예정 |
-| src/job_matching/infrastructure/ | 외부 서비스 어댑터 | Drive·정책 로더·Langfuse 프롬프트·Null Deep Agent 구현, 나머지 예정 |
+| src/job_matching/application/ | 포트, Deep Agent 계약, LangGraph 그래프, 유스케이스 | 포트·계약·정책 검증 유스케이스 구현, 그래프 예정 |
+| src/job_matching/infrastructure/ | 외부 서비스 어댑터 | MCP 공통·Drive·Salary MCP·Notion MCP(읽기 전용)·정책 로더·Langfuse 프롬프트·Null Deep Agent 구현, 나머지 예정 |
 | src/job_matching/presentation/ | FastAPI REST, Jinja2 화면 | 예정 |
 | src/job_matching/shared/ | 설정, 공통 예외 | 구현 |
 | src/job_matching/wiring.py | 구현체 조립 | 구현 |
+| src/job_matching/mcp_servers.py | 자체 MCP 서버 진입점 | 구현 |
 | tests/ | 오프라인 단위 테스트, 가짜 정책 fixture, 계층 규칙 테스트 | 구현 |
 
 계층 책임과 인터페이스: [Architecture Guide](../guides/architecture-guide.md)
@@ -38,13 +39,17 @@ import 이름은 `job_matching`, 배포 이름은 `ax-job-matching-agent`다.
 uv sync --locked          # 의존성 + job_matching editable 설치
 ```
 
-환경 변수는 루트 `.env.example`을 참고한다. 서비스는 `.env`를 자동으로 읽지 않는다.
+환경 변수는 루트 `.env.example`을 참고한다. 서비스는 `.env`를 자동으로 읽지 않는다. 진입점(`mcp_servers` 등)만 `override=False`로 읽는다.
 
 | 변수 | 용도 |
 |---|---|
-| `JOB_MATCHING_POLICY_DIR` | Private 정책 파일 폴더 (`internal/` 안). 없으면 정책이 필요한 실행은 오류 |
+| `JOB_MATCHING_POLICY_DIR` | Private 정책 파일 폴더 (`internal/` 안, 로컬은 `internal/policy`). 상대경로는 저장소 루트 기준. 없으면 정책이 필요한 실행은 오류 |
 | `JOB_MATCHING_DEEP_AGENT_ENABLED` | Deep Agent 근거 탐색 사용 여부 (기본 false) |
 | `JOB_MATCHING_PROMPT_LABEL` | Langfuse 프롬프트 label (기본 production) |
+| `SALARY_MCP_HOST` · `_PORT` · `_URL` · `_AUTH_TOKEN` · `_ALLOWED_HOSTS` | Salary MCP 바인드(기본 127.0.0.1)·포트, 클라이언트 접속 URL, 전용 Bearer 토큰(32자 이상, 필수), 루프백 밖 바인드 시 허용 Host |
+| `NOTION_ENV` | Notion 환경 선택 (`dev` 또는 `prod`). 다른 환경으로 대체하지 않음 |
+| `NOTION_{DEV,PROD}_TOKEN` · `NOTION_{DEV,PROD}_DATABASE_ID` | 환경별 Integration Token과 카드 DB ID. Notion MCP 서버만 읽음 |
+| `NOTION_MCP_HOST` · `_PORT` · `_URL` · `_AUTH_TOKEN` · `_ALLOWED_HOSTS` | Notion MCP 서버 설정. 토큰은 Salary와 별도이고 Integration Token과 달라야 함 |
 
 ## 테스트
 
@@ -55,10 +60,18 @@ uv run --locked pytest --cov=job_matching     # 커버리지
 
 - 테스트는 오프라인이다. `tests/conftest.py`가 네트워크 연결과 인증 환경변수를 막는다.
 - Private submodule 없이 모두 통과해야 한다. 정책이 필요한 테스트는 `tests/fixtures/policy/`의 가짜 값을 쓴다.
-- 실제 Google API·OAuth·LLM·Langfuse를 부르는 테스트는 일반 테스트와 분리하고, 실행 전에 승인을 받는다.
+- 실제 Google API·OAuth·Notion·LLM·Langfuse를 부르는 테스트는 일반 테스트와 분리하고, 실행 전에 승인을 받는다. Salary·Notion MCP 테스트는 ASGI transport와 가짜 Notion API로 소켓 없이 돈다.
 
 ## 실행
 
+자체 MCP 서버 (Streamable HTTP, `.env`의 해당 변수가 필요하다):
+
+```bash
+uv run --locked python -m job_matching.mcp_servers salary   # 보상 참고 MCP
+uv run --locked python -m job_matching.mcp_servers notion   # Notion MCP (읽기 전용)
+```
+
+설정이나 정책에 문제가 있으면 서버는 listen하기 전에 오류로 멈춘다.
 API와 화면은 아직 구현되지 않았다. FastAPI 진입점을 추가하는 PR에서 실행 방법을 적는다.
 
 ## 작업 브랜치
