@@ -58,7 +58,7 @@ NOTION_DEV_DATABASE_ID=<DEV 카드 DB ID>
    적용 직전에 스키마를 다시 읽어 비교하고, 적용 뒤에 다시 검사한 결과(`mode: after apply`)를 출력한다.
 4. **재검사** — dry-run을 한 번 더 실행해 `nothing to do`(종료 코드 0)를 확인한다.
 
-PROD 적용은 DEV 검증을 마친 뒤 별도 승인을 받고, PROD 쓰기 활성화 설정을 조립 계층에 연결한 다음에만 가능하다(아직 연결하지 않았다).
+PROD 적용은 DEV 검증을 마친 뒤 별도 승인을 받고, 그 작업 동안만 `NOTION_PROD_WRITES_ENABLED=true`를 켠 상태에서만 가능하다(기본 false, 명령줄 옵션은 없다). 같은 설정이 Notion MCP 서버의 PROD 카드 쓰기도 잠근다.
 
 ## 4. 종료 코드
 

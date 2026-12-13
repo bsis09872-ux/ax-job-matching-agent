@@ -108,13 +108,13 @@ production Label 변경 전 팀원과 협의합니다.
 - SDK는 공개 키마다 처음 만든 클라이언트의 설정을 공유합니다. 그래서 프롬프트와 tracing은 `private_langfuse_client`로 만든 **하나의** 클라이언트를 써야 하고, `langfuse_run_tracer`는 보호 훅이 실제로 적용되었는지 확인한 뒤에만 tracer를 돌려줍니다.
 - `LANGFUSE_DEBUG=true`는 SDK가 로컬 로그에 입력·출력을 찍을 수 있으므로 실제 지원자 데이터로 켜지 않습니다.
 
-### 8.3 켜는 방법 (wiring 연결 후)
+### 8.3 켜는 방법
 
-wiring·설정 연결은 아직 반영되지 않았습니다(활성화 변수 이름은 팀 합의 후 확정). 연결되면 다음 순서로 켭니다.
+`wiring.build_run_tracer(settings)`가 `JOB_MATCHING_TRACING_ENABLED`(기본 false)를 보고 tracer를 만들고, `evaluate run`·`resume`이 배치 유스케이스에 넘깁니다. 프롬프트 조회 클라이언트도 같은 `private_langfuse_client`로 만듭니다.
 
 1. `.env`에 Langfuse 인증 정보(`LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_BASE_URL`)가 있는지 확인합니다. 값은 커밋하지 않습니다.
 2. `LANGFUSE_MEDIA_UPLOAD_ENABLED=false`를 넣습니다.
-3. 합의된 활성화 변수(제안: `JOB_MATCHING_TRACING_ENABLED=true`)를 넣습니다.
+3. `JOB_MATCHING_TRACING_ENABLED=true`를 넣습니다.
 4. `LANGFUSE_TRACING_ENVIRONMENT=dev`처럼 환경을 구분합니다(선택).
 
 ### 8.4 DEV에서 확인하는 방법 (승인 후)
@@ -133,7 +133,7 @@ wiring·설정 연결은 아직 반영되지 않았습니다(활성화 변수 �
 
 ### 8.5 미결정
 
-- 활성화 환경변수 이름과 기본값 (제안: `JOB_MATCHING_TRACING_ENABLED`, 기본 false)
+- 활성화 환경변수 `JOB_MATCHING_TRACING_ENABLED`(기본 false)는 통합 PR에서 정했습니다. 팀 확인 필요
 - 지원서 ID를 메타데이터로 보낼지 (ID가 비식별임이 확인되면 허용 목록에 추가)
 - generation과 프롬프트 이름·버전 연결: 모델 호출 시 `prompt_name`·`prompt_version` 메타데이터를 넘기려면
   `application/graph/judges.py` 등 모델 호출부 변경이 필요합니다(담당자 합의 필요).
