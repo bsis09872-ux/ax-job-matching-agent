@@ -5,6 +5,7 @@ application/     ports, use cases, graph: no infrastructure, presentation, SDKs
 infrastructure/  adapters: may use application ports and domain, not graph or UI
 presentation/    may use application and domain, never infrastructure directly
 shared/          settings and errors only
+wiring, mcp_servers  composition roots: no layer may import them
 """
 
 import ast
@@ -44,12 +45,13 @@ RULES = {
             "shared",
             "wiring",
             "main",
+            "mcp_servers",
         )
     ),
     "application": SDKS
     + tuple(
         f"{OWN}.{layer}"
-        for layer in ("infrastructure", "presentation", "wiring", "main")
+        for layer in ("infrastructure", "presentation", "wiring", "main", "mcp_servers")
     ),
     "infrastructure": (
         f"{OWN}.application.use_cases",
@@ -57,8 +59,13 @@ RULES = {
         f"{OWN}.presentation",
         f"{OWN}.wiring",
         f"{OWN}.main",
+        f"{OWN}.mcp_servers",
     ),
-    "presentation": (f"{OWN}.infrastructure", f"{OWN}.wiring"),
+    "presentation": (
+        f"{OWN}.infrastructure",
+        f"{OWN}.wiring",
+        f"{OWN}.mcp_servers",
+    ),
     "shared": tuple(
         f"{OWN}.{layer}"
         for layer in (
@@ -67,6 +74,7 @@ RULES = {
             "infrastructure",
             "presentation",
             "wiring",
+            "mcp_servers",
         )
     ),
 }
@@ -112,3 +120,4 @@ def test_rules_detect_a_violation():
     assert forbidden("langgraph.graph", RULES["domain"])
     assert forbidden(f"{OWN}.infrastructure.drive", RULES["application"])
     assert not forbidden(f"{OWN}.application.ports", RULES["infrastructure"])
+    assert all(forbidden(f"{OWN}.mcp_servers", rules) for rules in RULES.values())

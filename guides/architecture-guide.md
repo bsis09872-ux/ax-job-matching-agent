@@ -23,16 +23,20 @@ ax-job-matching-agent/
 │   │   │   ├── ports.py                         구현
 │   │   │   ├── deep_agent.py                    구현
 │   │   │   ├── graph/                           예정
-│   │   │   └── use_cases/                       예정
+│   │   │   └── use_cases/                       구현 (policies.py), 나머지 예정
 │   │   ├── infrastructure/
+│   │   │   ├── mcp/                             구현 (client.py, server.py, errors.py — MCP 공통)
 │   │   │   ├── drive/                           구현 (google_drive.py, google_drive_mcp.py)
+│   │   │   ├── salary_mcp/                      구현 (server.py, client.py)
+│   │   │   ├── notion/                          구현 (rest.py, server.py, client.py — 읽기 전용)
 │   │   │   ├── private/policy_loader.py         구현
 │   │   │   ├── langfuse/prompts.py              구현 (tracing 예정)
 │   │   │   ├── deep_agents/null_explorer.py     구현 (SDK 어댑터 예정)
-│   │   │   └── notion/ salary_mcp/ parsers/ llm/ persistence/   예정
+│   │   │   └── parsers/ llm/ persistence/       예정
 │   │   ├── presentation/                        예정 (api/, web/, templates/, static/)
 │   │   ├── shared/                              구현 (config.py, errors.py)
-│   │   └── wiring.py                            구현
+│   │   ├── wiring.py                            구현
+│   │   └── mcp_servers.py                       구현 (자체 MCP 서버 진입점)
 │   └── tests/
 │       ├── conftest.py                          오프라인 가드
 │       ├── fixtures/policy/                     가짜 정책 값 (실제 정책 파일과 같은 이름·모양)
@@ -57,8 +61,9 @@ ax-job-matching-agent/
 | presentation | FastAPI REST, Jinja2 화면, 요청·응답 스키마. REST와 화면은 같은 유스케이스를 쓴다 | application, domain |
 | shared | 설정, 공통 예외 | 표준 라이브러리, pydantic-settings |
 | wiring | 설정에 따라 구현체를 골라 포트에 주입 | 전부 |
+| mcp_servers | 자체 MCP 서버 진입점. `.env`를 `override=False`로 읽고 wiring으로 앱을 만들어 실행 | wiring, shared |
 
-의존 방향과 금지 import는 `backend/tests/test_architecture.py`가 검사한다.
+의존 방향과 금지 import는 `backend/tests/test_architecture.py`가 검사한다. `wiring`과 `mcp_servers`는 조립 계층이라 어느 계층도 import하지 않는다.
 
 ## 3. 실행 흐름과 LangGraph · Deep Agents 경계
 
@@ -105,12 +110,17 @@ ax-job-matching-agent/
 | `PolicyProvider.load(name) -> PolicyDocument` | `infrastructure/private/policy_loader.FilePolicyProvider` | 구현 |
 | `PromptProvider.get(name) -> Prompt` | `infrastructure/langfuse/prompts.LangfusePromptProvider` | 구현 |
 | `EvidenceExplorer.explore(request) -> EvidenceFindings` | `NullEvidenceExplorer` / Deep Agents 어댑터 | Null 구현, 어댑터 예정 |
-| 문서 수집·파서·카드 발행·보상 참고·tracing·checkpointer | — | 예정 (해당 기능 PR에서 포트 추가) |
+| `SalaryReference.salary_band(years, base_pay) -> SalaryCheck` | `infrastructure/salary_mcp/client.SalaryMCPClient` | 구현 |
+| `NotionWorkspace.check_connection() -> NotionStatus`, `.describe_target() -> dict[str, str]` | `infrastructure/notion/client.NotionMCPClient` | 구현 (읽기 전용) |
+| 카드 발행(`CardPublisher`) | — | 예정 (카드 속성 합의 후, §7) |
+| 문서 수집·파서·tracing·checkpointer | — | 예정 (해당 기능 PR에서 포트 추가) |
 
 **정책 (Public/Private)**
 - 정책의 **모양**은 공개 domain 모델이 정의하고 `model_validate`로 검증한다. **값**만 비공개다.
 - `PolicyDocument`는 이름, 원본 데이터, 내용 해시(version)를 가진다. version은 재현 기록에 남긴다.
 - `JOB_MATCHING_POLICY_DIR`가 비었거나, 폴더가 없거나 비어 있으면(submodule 미초기화) `PrivateResourceUnavailable`이 난다. 기본값 대체는 없다.
+- `JOB_MATCHING_POLICY_DIR`의 상대경로는 실행 위치가 아니라 저장소 루트 기준이다(`wiring.resolve_from_root`). 로컬 값은 `internal/policy`다.
+- `application/use_cases/policies.load_policy(provider, name, model)`가 문서를 모델로 검증하고 내용 해시를 함께 돌려준다. 불일치 오류에는 필드 위치와 오류 유형만 담는다. pydantic 원래 메시지는 입력값을 그대로 옮기므로 버린다. 파일 읽기·파싱·해시는 Provider가 맡는다.
 - 정책 파일의 이름과 위치는 설계·로직 담당이 Private Docs에서 정한다. 파일 하나가 domain 모델 하나에 대응하고(감싸는 키 없음), 정책 모델에는 기본값이 없다. 빠진 키는 읽는 순간 오류다.
 
   | 정책 이름 | 검증하는 모델 |
@@ -121,6 +131,17 @@ ax-job-matching-agent/
   | `salary-band` | `domain.salary_band.SalaryBandPolicy` |
 
   이 짝은 `backend/tests/unit/test_policy_contract.py`가 가짜 값 fixture로 검사한다.
+
+**자체 MCP 서버 (Salary · Notion)**
+- Python MCP SDK(`MCPServer`)로 만든 Streamable HTTP 서버다. 실행: `uv run python -m job_matching.mcp_servers salary|notion`.
+- Local-first, Cloud-ready: 기본 바인드는 `127.0.0.1`이다. host·port·URL·토큰은 환경변수(`SALARY_MCP_*`, `NOTION_MCP_*`)로 받는다.
+- Bearer 인증은 로컬에서도 필수다. 토큰은 서버마다 따로 두고 32자 이상이어야 한다. 루프백이 아닌 바인드는 `ALLOWED_HOSTS`를 지정해야 하고(DNS rebinding 보호), 루프백이 아닌 URL은 https만 받는다.
+- 클라이언트는 허용 목록에 있는 도구만 쓰고, 입출력을 도구 스키마로 검증한다. 오류에는 제공자 메시지·입력값·토큰을 담지 않는다. 서버는 access log를 남기지 않는다.
+- Salary: 도구 `salary_band(years, base_pay)`는 `domain.salary_band`를 그대로 감싸 `SalaryCheck`를 돌려준다. 밴드는 시작할 때 검증한 `salary-band` 정책에서 온다. 점수·순위·선별에 쓰지 않는다.
+- Notion: 도구는 `check_connection`, `describe_target` 두 개이고 읽기 전용이다(REST는 GET만, `Notion-Version: 2025-09-03`, data source API).
+  - `NOTION_ENV`가 dev/prod 쌍 하나를 고른다. 다른 쌍으로 대체하지 않는다.
+  - Notion 토큰은 Notion MCP 서버 프로세스만 갖는다. `NOTION_MCP_AUTH_TOKEN`은 integration 토큰과 달라야 한다.
+  - 대상 DB의 data source는 정확히 하나여야 한다. 카드 생성·수정은 카드 속성 합의 후 추가한다.
 
 **프롬프트 (Langfuse)**
 - 운영 프롬프트는 Langfuse Prompt Management에만 있다. 저장소에 `prompts/` 폴더나 대체 문구를 두지 않는다.
@@ -135,7 +156,7 @@ ax-job-matching-agent/
 - 공유 상태 스키마는 `domain/state.py`에 있다 (구현). 두 사람의 경계 파일이다.
 - 지원자 한 명을 평가하는 State(`ApplicantState`)와, 공고 하나의 지원서 묶음을 다루는 배치 State(`BatchState`)로 나뉜다. 지원자 그래프는 평가 결과를 남기고 끝나고, 순위·선별·질문·카드는 배치 그래프가 맡는다.
 - 정책 값(가중치, 소유권, 횟수 한도, 임계값, 선별 설정, 밴드)은 코드 상수가 아니라 정책 데이터에 있다. domain 함수는 정책을 인자로 받는다.
-- 점수·합의 규칙·순위·선별·보상 밴드 계산은 domain의 순수 함수로 구현되어 있다. 이 함수를 노드로 감싸 잇는 그래프는 예정이다.
+- 점수·합의 규칙·순위·선별·보상 밴드 계산은 domain의 순수 함수로 구현되어 있다. 보상 밴드는 Salary MCP가 도구로 감싼다(구현). 나머지 함수를 노드로 감싸 잇는 그래프는 예정이다.
 - 노드 계약 원칙
   - 노드는 State의 일부를 받아 바뀐 키만 돌려준다.
   - LLM 출력은 Pydantic 모델로 검증한 뒤 State에 넣는다. 검증 실패가 남으면 시스템 원인으로 기록한다.
