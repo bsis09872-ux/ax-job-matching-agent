@@ -103,8 +103,9 @@ def compare(properties: dict[str, Any]) -> SchemaDiff:
             names = {o.get("name") for o in have if isinstance(o, dict)}
             if lacking := [o for o in spec.options if o not in names]:
                 diff.missing_options[spec.name] = lacking
+                # Re-sent as they are (ID, name, colour) so none is changed.
                 diff.existing_options[spec.name] = [
-                    {"name": o["name"]}
+                    {k: o[k] for k in ("id", "name", "color") if k in o}
                     for o in have
                     if isinstance(o, dict) and "name" in o
                 ]
@@ -117,19 +118,17 @@ def _definition(spec: PropertySpec) -> dict[str, Any]:
     return {spec.type: {}}
 
 
-def update_payload(diff: SchemaDiff, *, add_options: bool = True) -> dict[str, Any]:
+def update_payload(diff: SchemaDiff) -> dict[str, Any]:
     """PATCH /data_sources/{id} body that only adds properties and options.
 
-    With ``add_options=False`` only missing properties are added and existing
-    properties are left exactly as they are (the schema CLI's mode).
+    Existing options are re-sent unchanged (Notion drops options left out), so
+    nothing is deleted or renamed; types are never changed.
     """
     if not diff.appliable:
         raise ValueError("Schema has properties of the wrong type; fix them by hand")
     properties: dict[str, Any] = {
         name: _definition(BY_NAME[name]) for name in diff.missing
     }
-    if not add_options:
-        return {"properties": properties}
     for name, lacking in diff.missing_options.items():
         spec = BY_NAME[name]
         keep = diff.existing_options.get(name, [])  # existing options are re-sent
@@ -139,14 +138,14 @@ def update_payload(diff: SchemaDiff, *, add_options: bool = True) -> dict[str, A
     return {"properties": properties}
 
 
-PlanAction = Literal["add", "blocked", "manual"]
+PlanAction = Literal["add", "blocked"]
 
 
 @dataclass(frozen=True)
 class PlanItem:
     """One line of the schema plan: names and types only, never values or IDs."""
 
-    action: PlanAction  # add: new property · blocked: wrong type · manual: options
+    action: PlanAction  # add: property or options · blocked: wrong type
     name: str
     type: str
     detail: str = ""
@@ -155,10 +154,10 @@ class PlanItem:
 def plan(diff: SchemaDiff) -> list[PlanItem]:
     """What an additive apply would do, in card design order.
 
-    ``add`` creates a missing property (with its options). ``blocked`` is a
-    wrong type or a differently named title: it stops the apply step and needs
-    a person. ``manual`` is an existing select that lacks options; the schema
-    CLI does not change existing properties, so a person adds them.
+    ``add`` creates a missing property (with its options) or adds missing
+    options to an existing select, keeping its options. ``blocked`` is a wrong
+    type or a differently named title: it stops the apply step and needs a
+    person (a type change is a separate migration, never automatic).
     """
     items: list[PlanItem] = []
     for spec in CARD_PROPERTIES:
@@ -171,6 +170,6 @@ def plan(diff: SchemaDiff) -> list[PlanItem]:
         elif spec.name in diff.missing_options:
             lacking = ", ".join(diff.missing_options[spec.name])
             items.append(
-                PlanItem("manual", spec.name, spec.type, f"missing options: {lacking}")
+                PlanItem("add", spec.name, spec.type, f"add options: {lacking}")
             )
     return items

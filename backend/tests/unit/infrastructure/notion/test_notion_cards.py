@@ -76,7 +76,9 @@ def full_schema() -> dict:
 
 def writer(notion) -> CardWriter:
     return CardWriter(
-        NotionWriteClient(fake.TOKEN, transport=notion.transport()), fake.DATA_SOURCE_ID
+        NotionWriteClient(fake.TOKEN, transport=notion.transport()),
+        fake.DATA_SOURCE_ID,
+        environment="dev",
     )
 
 
@@ -202,8 +204,10 @@ async def test_schema_check_is_read_only_and_apply_needs_confirmation():
     _, diff = await check_schema(client, fake.DATABASE_ID)
     assert not diff.ok and {r.method for r in notion.requests} == {"GET"}
     with pytest.raises(BoundaryError):
-        await apply_schema(client, fake.DATABASE_ID, confirm=False)
-    after = await apply_schema(client, fake.DATABASE_ID, confirm=True)
+        await apply_schema(client, fake.DATABASE_ID, confirm=False, environment="dev")
+    after = await apply_schema(
+        client, fake.DATABASE_ID, confirm=True, environment="dev"
+    )
     assert after.ok and set(notion.properties) == set(schema.BY_NAME)
 
 
@@ -316,6 +320,7 @@ async def mcp(notion, *, card_writes):
         fake.DATABASE_ID,
         transport=notion.transport(),
         card_writes=card_writes,
+        environment="dev",
     )
     app = http_app(server, token=MCP_TOKEN, host="127.0.0.1")
     async with app.app.router.lifespan_context(app.app):
@@ -495,23 +500,26 @@ async def test_a_reselected_card_with_the_same_body_is_rewritten_and_selected():
     assert len(notion.pages) == 1
 
 
-async def test_apply_can_leave_existing_properties_untouched():
+async def test_apply_adds_options_and_keeps_existing_ones_unchanged():
+    existing = [{"id": "opt1", "name": "기타", "color": "red"}]
     props = {
         "이름": {"type": "title", "title": {}},
-        "HR 결정": {"type": "select", "select": {"options": [{"name": "미검토"}]}},
+        "HR 결정": {"type": "select", "select": {"options": existing}},
     }
     notion = fake.FakeCardNotion(props)
     client = NotionWriteClient(fake.TOKEN, transport=notion.transport())
     after = await apply_schema(
-        client, fake.DATABASE_ID, confirm=True, add_options=False
+        client, fake.DATABASE_ID, confirm=True, environment="dev"
     )
     (patch,) = [r for r in notion.requests if r.method == "PATCH"]
-    sent = set(json.loads(patch.content)["properties"])
-    assert sent == set(schema.BY_NAME) - {"이름", "HR 결정"}
-    assert after.missing == [] and set(after.missing_options) == {"HR 결정"}
-    assert notion.properties["HR 결정"]["select"]["options"] == [{"name": "미검토"}]
+    sent = json.loads(patch.content)["properties"]
+    assert set(sent) == set(schema.BY_NAME) - {"이름"}
+    assert sent["HR 결정"]["select"]["options"] == existing + [
+        {"name": o} for o in ("미검토", "면접 진행", "보류", "미진행")
+    ]
+    assert after.ok
     # Nothing left to add: a second run sends no PATCH.
-    await apply_schema(client, fake.DATABASE_ID, confirm=True, add_options=False)
+    await apply_schema(client, fake.DATABASE_ID, confirm=True, environment="dev")
     assert len([r for r in notion.requests if r.method == "PATCH"]) == 1
 
 
@@ -520,7 +528,7 @@ async def test_apply_refuses_a_wrong_type_before_writing():
     notion = fake.FakeCardNotion(props)
     client = NotionWriteClient(fake.TOKEN, transport=notion.transport())
     with pytest.raises(BoundaryError):
-        await apply_schema(client, fake.DATABASE_ID, confirm=True)
+        await apply_schema(client, fake.DATABASE_ID, confirm=True, environment="dev")
     assert {r.method for r in notion.requests} == {"GET"}
 
 
@@ -533,8 +541,84 @@ async def test_the_plan_lists_names_and_types_in_design_order():
     assert [(i.action, i.name, i.type) for i in items] == [
         ("add", "트랙", "select"),
         ("blocked", "순위", "number"),
-        ("manual", "HR 결정", "select"),
+        ("add", "HR 결정", "select"),
     ]
     assert items[0].detail == "options: 신입, 경력"
     assert items[1].detail == "actual: rich_text"
+    assert items[2].detail == "add options: 면접 진행, 보류, 미진행"
     assert schema.plan(schema.compare(full_schema())) == []
+
+
+# ── PROD write lock and schema gate ──
+
+
+async def test_prod_writes_are_locked_unless_explicitly_enabled():
+    notion = fake.FakeCardNotion()
+    client = NotionWriteClient(fake.TOKEN, transport=notion.transport())
+    for environment in ("prod", None):
+        with pytest.raises(BoundaryError, match="locked"):
+            CardWriter(client, fake.DATA_SOURCE_ID, environment=environment)
+        with pytest.raises(BoundaryError, match="locked"):
+            await apply_schema(
+                client, fake.DATABASE_ID, confirm=True, environment=environment
+            )
+        with pytest.raises(BoundaryError, match="locked"):
+            create_server(
+                fake.TOKEN, fake.DATABASE_ID, card_writes=True, environment=environment
+            )
+    assert notion.requests == []
+    CardWriter(
+        client, fake.DATA_SOURCE_ID, environment="prod", prod_writes_enabled=True
+    )
+    after = await apply_schema(
+        client,
+        fake.DATABASE_ID,
+        confirm=True,
+        environment="prod",
+        prod_writes_enabled=True,
+    )
+    assert after.ok
+    # Read-only tools need no environment.
+    create_server(fake.TOKEN, fake.DATABASE_ID)
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        lambda props: props.pop("자동 내용 해시"),
+        lambda props: props.update({"순위": {"type": "rich_text", "rich_text": {}}}),
+    ],
+    ids=["missing_property", "wrong_type"],
+)
+async def test_card_tools_refuse_a_mismatched_schema_without_writing(broken):
+    props = full_schema()
+    broken(props)
+    notion = fake.FakeCardNotion(props)
+    async with mcp(notion, card_writes=True) as (transport, server):
+        with pytest.raises(Exception, match="schema does not match"):
+            await server.call_tool(
+                "find_card", {"batch_id": "b1", "application_id": "A"}
+            )
+        gateway = NotionMCPCardGateway(
+            URL, MCP_TOKEN, transport=transport, clock=lambda: NOW
+        )
+        request = await sample_request()
+        with pytest.raises(MCPCallError):
+            await gateway.create(request)
+        with pytest.raises(MCPCallError):
+            await CardPublishingService(gateway).publish(request)
+        with pytest.raises(MCPCallError):
+            await gateway.set_selection("0" * 32, selected=False)
+    assert not _writes(notion.requests) and not notion.pages
+
+
+async def test_missing_select_options_do_not_block_card_writes():
+    props = full_schema()
+    props["HR 결정"] = {"type": "select", "select": {"options": [{"name": "미검토"}]}}
+    notion = fake.FakeCardNotion(props)
+    async with mcp(notion, card_writes=True) as (transport, _):
+        gateway = NotionMCPCardGateway(
+            URL, MCP_TOKEN, transport=transport, clock=lambda: NOW
+        )
+        result = await CardPublishingService(gateway).publish(await sample_request())
+    assert result.action == "created" and len(notion.pages) == 1

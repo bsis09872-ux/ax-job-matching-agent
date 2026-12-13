@@ -14,9 +14,12 @@ blocks after it (the HR memo) are never touched. A card whose anchor or
 divider is gone is refused (``card_layout_changed``), never guessed at.
 Two cards with one batch ID + application ID are reported
 (``duplicate_cards``), never deleted.
+Writes run on DEV; PROD needs the separate ``prod_writes_enabled`` switch
+(locked by default). The card tools refuse a database whose schema lacks a
+property or has a wrong type (``check_schema_matches``) before writing.
 """
 
-from typing import Any
+from typing import Any, Literal
 
 from job_matching.infrastructure.mcp.errors import BoundaryError
 from job_matching.infrastructure.notion import mapper, schema
@@ -26,6 +29,7 @@ from job_matching.infrastructure.notion.rest import (
     notion_id,
 )
 
+Environment = Literal["dev", "prod"]
 MAX_CHILDREN = 100  # per append request
 BLOCK_TYPES = frozenset(
     {
@@ -38,6 +42,27 @@ BLOCK_TYPES = frozenset(
         "table",
     }
 )
+
+
+def check_writes_allowed(
+    environment: Environment | None, *, prod_writes_enabled: bool = False
+) -> None:
+    """Writes run on DEV; on PROD only with the separate explicit enable.
+
+    An unknown environment is locked too.
+    """
+    if environment == "dev":
+        return
+    if environment == "prod" and prod_writes_enabled is True:
+        return
+    raise BoundaryError("Notion writes are locked for this environment")
+
+
+def check_schema_matches(diff: schema.SchemaDiff) -> None:
+    """Card writes need every property with its type (options may be missing:
+    Notion adds a select option on write)."""
+    if diff.missing or diff.wrong_type:
+        raise BoundaryError("Card schema does not match the card design")
 
 
 def check_properties(properties: dict[str, Any], *, allowed: frozenset[str]) -> None:
@@ -64,7 +89,15 @@ def check_blocks(blocks: list[dict[str, Any]]) -> None:
 
 
 class CardWriter:
-    def __init__(self, client: NotionWriteClient, data_source_id: str) -> None:
+    def __init__(
+        self,
+        client: NotionWriteClient,
+        data_source_id: str,
+        *,
+        environment: Environment | None,
+        prod_writes_enabled: bool = False,
+    ) -> None:
+        check_writes_allowed(environment, prod_writes_enabled=prod_writes_enabled)
         self._client = client
         self._source = notion_id(data_source_id)
 
@@ -225,21 +258,22 @@ async def apply_schema(
     database_id: str,
     *,
     confirm: bool,
-    add_options: bool = True,
+    environment: Environment,
+    prod_writes_enabled: bool = False,
 ) -> schema.SchemaDiff:
-    """Add missing properties (and, unless ``add_options=False``, missing
-    select options), then check again.
+    """Add missing properties and missing select options, then check again.
 
-    Needs ``confirm=True`` (an explicit, approved run). Never deletes, renames
-    or retypes; refuses when a property has the wrong type. The environment
-    check (DEV only) is the caller's: see job_matching.notion_schema.
+    Needs ``confirm=True`` (an explicit, approved run) and, on PROD,
+    ``prod_writes_enabled=True``. Never deletes, renames or retypes a property
+    or an option; refuses when a property has the wrong type.
     """
     if not confirm:
         raise BoundaryError("Schema changes need explicit confirmation")
+    check_writes_allowed(environment, prod_writes_enabled=prod_writes_enabled)
     source_id, diff = await check_schema(client, database_id)
     if not diff.appliable:
         raise BoundaryError("Card schema has properties of the wrong type")
-    payload = schema.update_payload(diff, add_options=add_options)
+    payload = schema.update_payload(diff)
     if not payload["properties"]:
         return diff
     await client.update_data_source(source_id, payload)

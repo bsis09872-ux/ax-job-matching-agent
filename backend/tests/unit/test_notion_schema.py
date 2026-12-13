@@ -63,7 +63,7 @@ def test_dry_run_is_the_default_and_only_reads(dev_env, capsys):
     assert "environment: dev" in lines[0] and "mode: dry-run" in lines[0]
     assert "  add      트랙 (select) — options: 신입, 경력" in lines
     assert sum(line.startswith("  add ") for line in lines) == 14
-    assert lines[-1] == "summary: add 14 · blocked 0 · manual 0"
+    assert lines[-1] == "summary: add 14 · blocked 0"
     assert_no_secrets(out)
 
 
@@ -135,17 +135,38 @@ def test_a_renamed_title_is_reported_not_renamed(dev_env, capsys):
     assert "Name" in notion.properties and "이름" not in notion.properties
 
 
-def test_missing_options_are_left_for_a_person(dev_env, capsys):
+def test_missing_options_are_planned_and_added_on_dev(dev_env, capsys):
     props = full_schema()
-    props["HR 결정"] = {"type": "select", "select": {"options": [{"name": "미검토"}]}}
+    props["HR 결정"] = {
+        "type": "select",
+        "select": {"options": [{"id": "opt1", "name": "미검토", "color": "gray"}]},
+    }
     notion = fake.FakeCardNotion(props)
-    assert run(notion, "--apply") == notion_schema.PENDING
-    assert {r.method for r in notion.requests} == {"GET"}
+    assert run(notion) == notion_schema.PENDING
     out = capsys.readouterr().out
-    assert (
-        "  manual   HR 결정 (select) — missing options: 면접 진행, 보류, 미진행" in out
+    assert "  add      HR 결정 (select) — add options: 면접 진행, 보류, 미진행" in out
+    assert run(notion, "--apply") == notion_schema.OK
+    (patch,) = [r for r in notion.requests if r.method == "PATCH"]
+    options = json.loads(patch.content)["properties"]["HR 결정"]["select"]["options"]
+    assert options[0] == {"id": "opt1", "name": "미검토", "color": "gray"}
+    assert [o["name"] for o in options[1:]] == ["면접 진행", "보류", "미진행"]
+    assert schema.compare(notion.properties).ok
+
+
+def test_prod_apply_runs_only_when_the_root_enables_prod_writes(dev_env, monkeypatch):
+    monkeypatch.setenv("NOTION_ENV", "prod")
+    monkeypatch.setenv("NOTION_PROD_TOKEN", fake.TOKEN)
+    monkeypatch.setenv("NOTION_PROD_DATABASE_ID", fake.DATABASE_ID)
+    notion = fake.FakeCardNotion()
+    assert run(notion, "--apply") == notion_schema.REFUSED
+    assert notion.requests == []
+    code = notion_schema.main(
+        ["--apply"],
+        env_file=None,
+        transport=notion.transport(),
+        prod_writes_enabled=True,
     )
-    assert "no missing properties; nothing was changed" in out
+    assert code == notion_schema.OK and schema.compare(notion.properties).ok
 
 
 def test_a_matching_schema_needs_nothing(dev_env, capsys):

@@ -4,7 +4,9 @@ The server is the only process that holds the Notion integration token; MCP
 clients see neither the token nor the database ID. By default every tool is
 read-only. Card write tools (find/list/create/update/set selection) are registered
 only with ``card_writes=True``; wiring does not enable them before the card
-schema is approved. Write inputs are re-checked by CardWriter (automatic
+schema is approved. Card writes also need the environment: DEV, or PROD with
+``prod_writes_enabled=True`` (locked by default), and every card tool refuses
+when the database schema lacks a property or has a wrong type. Write inputs are re-checked by CardWriter (automatic
 properties only, HR values never written). Responses carry IDs, URLs, names,
 types and schema differences only, never page content.
 """
@@ -19,7 +21,13 @@ from mcp.types import ToolAnnotations
 from pydantic import BaseModel
 
 from job_matching.infrastructure.mcp.errors import BoundaryError
-from job_matching.infrastructure.notion.card_writer import CardWriter, check_schema
+from job_matching.infrastructure.notion.card_writer import (
+    CardWriter,
+    Environment,
+    check_schema,
+    check_schema_matches,
+    check_writes_allowed,
+)
 from job_matching.infrastructure.notion.rest import (
     NotionAPIError,
     NotionRestClient,
@@ -85,7 +93,11 @@ def create_server(
     transport: httpx2.AsyncBaseTransport | None = None,
     sleep: Callable[[float], Awaitable[None]] | None = None,
     card_writes: bool = False,
+    environment: Environment | None = None,
+    prod_writes_enabled: bool = False,
 ) -> MCPServer:
+    if card_writes:  # fail at start-up, not at the first write
+        check_writes_allowed(environment, prod_writes_enabled=prod_writes_enabled)
     extra: dict[str, Any] = {} if sleep is None else {"sleep": sleep}
 
     def rest() -> NotionRestClient:
@@ -172,18 +184,36 @@ def create_server(
         return CardSchemaCheck(appliable=diff.appliable, **diff.summary())
 
     if card_writes:
-        _register_card_writes(server, writer_client, database_id)
+        _register_card_writes(
+            server,
+            writer_client,
+            database_id,
+            environment=environment,
+            prod_writes_enabled=prod_writes_enabled,
+        )
     return server
 
 
 def _register_card_writes(
-    server: MCPServer, client: Callable[[], NotionWriteClient], database_id: str
+    server: MCPServer,
+    client: Callable[[], NotionWriteClient],
+    database_id: str,
+    *,
+    environment: Environment | None,
+    prod_writes_enabled: bool,
 ) -> None:
     async def run(action):
         async with client() as c:
             try:
-                source_id, _ = await check_schema(c, database_id)
-                return await action(CardWriter(c, source_id))
+                source_id, diff = await check_schema(c, database_id)
+                check_schema_matches(diff)
+                writer = CardWriter(
+                    c,
+                    source_id,
+                    environment=environment,
+                    prod_writes_enabled=prod_writes_enabled,
+                )
+                return await action(writer)
             except NotionAPIError as exc:
                 raise _tool_error(exc) from None
             except BoundaryError as exc:

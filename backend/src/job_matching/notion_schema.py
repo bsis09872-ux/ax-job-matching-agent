@@ -1,18 +1,21 @@
 """Compare the Notion card database with the card design and add what is missing.
 
     uv run python -m job_matching.notion_schema            # dry-run (default)
-    uv run python -m job_matching.notion_schema --apply    # DEV only, after approval
+    uv run python -m job_matching.notion_schema --apply    # DEV, after approval
 
 A composition root like checkpoints: it loads <repo>/.env without overriding the
 process environment and reads the NOTION_ENV pair (shared.config.NotionSettings).
-The dry-run only reads. ``--apply`` adds missing properties and nothing else: it
-never deletes, renames or retypes a property and leaves existing select options
-alone. It refuses unless NOTION_ENV=dev, before any Notion client is built, and
-stops when a property has the wrong type. Output carries the environment name,
-property names, types and options only, never a token, an ID or a page value.
+The dry-run only reads and runs on DEV and PROD. ``--apply`` adds missing
+properties and missing select options and nothing else: it never deletes,
+renames or retypes a property or an option. A wrong type stays blocked; a type
+change (e.g. rich_text → url) is a separate migration. ``--apply`` runs on DEV;
+on PROD it is refused before any Notion client is built unless the caller
+passes ``prod_writes_enabled=True`` (nothing does yet: the command line never
+enables PROD writes). Output carries the environment name, property names,
+types and options only, never a token, an ID or a page value.
 
-Exit codes: 0 schema matches the design · 1 error · 2 changes pending (dry-run,
-or options left for a person) · 3 refused or blocked (not DEV, wrong type).
+Exit codes: 0 schema matches the design · 1 error · 2 changes pending (dry-run)
+· 3 refused or blocked (PROD locked, wrong type).
 """
 
 import argparse
@@ -34,7 +37,6 @@ if TYPE_CHECKING:
     from job_matching.infrastructure.notion.schema import SchemaDiff
 
 DEFAULT_ENV_FILE = wiring.REPOSITORY_ROOT / ".env"
-APPLY_ENVIRONMENT = "dev"
 
 OK, ERROR, PENDING, REFUSED = 0, 1, 2, 3
 
@@ -45,13 +47,14 @@ def _same_id(a: str | None, b: str | None) -> bool:
     return a.strip().lower().replace("-", "") == b.strip().lower().replace("-", "")
 
 
-def refusal(settings: NotionSettings, target: NotionTarget) -> str | None:
+def refusal(
+    settings: NotionSettings, target: NotionTarget, *, prod_writes_enabled: bool
+) -> str | None:
     """Why ``--apply`` may not run against this target, or None if it may."""
-    if target.environment != APPLY_ENVIRONMENT:
-        return (
-            f"--apply runs only with NOTION_ENV={APPLY_ENVIRONMENT} "
-            f"(got {target.environment}); PROD schema changes are not allowed here"
-        )
+    if target.environment == "prod":
+        if prod_writes_enabled is True:
+            return None
+        return "PROD writes are locked; --apply runs with NOTION_ENV=dev"
     if _same_id(target.database_id, settings.prod_database_id):
         return "NOTION_DEV_DATABASE_ID is the same database as NOTION_PROD_DATABASE_ID"
     return None
@@ -67,13 +70,8 @@ def render(diff: "SchemaDiff", *, environment: str, mode: str) -> list[str]:
     for item in items:
         line = f"  {item.action:<8} {item.name} ({item.type})"
         lines.append(f"{line} — {item.detail}" if item.detail else line)
-    counts = {
-        a: sum(i.action == a for i in items) for a in ("add", "blocked", "manual")
-    }
-    lines.append(
-        f"summary: add {counts['add']} · blocked {counts['blocked']} · "
-        f"manual {counts['manual']}"
-    )
+    counts = {a: sum(i.action == a for i in items) for a in ("add", "blocked")}
+    lines.append(f"summary: add {counts['add']} · blocked {counts['blocked']}")
     return lines
 
 
@@ -93,7 +91,9 @@ async def _dry_run(target: NotionTarget, transport) -> "SchemaDiff":
         return (await check_schema(client, target.database_id))[1]
 
 
-async def _apply(target: NotionTarget, transport) -> "SchemaDiff":
+async def _apply(
+    target: NotionTarget, transport, *, prod_writes_enabled: bool
+) -> "SchemaDiff":
     from job_matching.infrastructure.notion.card_writer import apply_schema
     from job_matching.infrastructure.notion.rest import NotionWriteClient
 
@@ -101,7 +101,11 @@ async def _apply(target: NotionTarget, transport) -> "SchemaDiff":
         target.token.get_secret_value(), transport=transport
     ) as client:
         return await apply_schema(
-            client, target.database_id, confirm=True, add_options=False
+            client,
+            target.database_id,
+            confirm=True,
+            environment=target.environment,
+            prod_writes_enabled=prod_writes_enabled,
         )
 
 
@@ -110,15 +114,18 @@ def main(
     *,
     env_file: Path | None = DEFAULT_ENV_FILE,
     transport: "httpx2.AsyncBaseTransport | None" = None,
+    prod_writes_enabled: bool = False,
 ) -> int:
+    """``prod_writes_enabled`` comes from the composition root only (no flag)."""
     parser = argparse.ArgumentParser(
         prog="python -m job_matching.notion_schema",
-        description="Dry-run by default. --apply adds missing properties (DEV only).",
+        description="Dry-run by default. --apply adds missing properties and "
+        "options (DEV).",
     )
     parser.add_argument(
         "--apply",
         action="store_true",
-        help="add the missing properties (NOTION_ENV=dev only; needs approval)",
+        help="add missing properties and options (NOTION_ENV=dev; needs approval)",
     )
     args = parser.parse_args(argv)
 
@@ -130,7 +137,10 @@ def main(
     try:
         settings = NotionSettings()
         target = settings.target()
-        if args.apply and (reason := refusal(settings, target)):
+        reason = args.apply and refusal(
+            settings, target, prod_writes_enabled=prod_writes_enabled
+        )
+        if reason:
             print(f"refused: {reason}", file=sys.stderr)
             return REFUSED
         diff = aio.run(_dry_run(target, transport))
@@ -140,10 +150,12 @@ def main(
             if diff.wrong_type:
                 print("blocked: fix the listed properties by hand; nothing was changed")
             return _status(diff)
-        if not diff.missing:
-            print("apply: no missing properties; nothing was changed")
+        if diff.ok:
+            print("apply: nothing to add; nothing was changed")
             return _status(diff)
-        after = aio.run(_apply(target, transport))
+        after = aio.run(
+            _apply(target, transport, prod_writes_enabled=prod_writes_enabled)
+        )
     except (JobMatchingError, NotionAPIError, BoundaryError) as e:
         print(f"error: {e}", file=sys.stderr)
         return ERROR
