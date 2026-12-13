@@ -31,7 +31,7 @@ ax-job-matching-agent/
 │   │   │   └── use_cases/                       구현 (policies.py, batch.py)
 │   │   ├── infrastructure/
 │   │   │   ├── mcp/                             구현 (client.py, server.py, errors.py — MCP 공통)
-│   │   │   ├── drive/                           구현 (google_drive.py, google_drive_mcp.py)
+│   │   │   ├── drive/                           구현 (google_drive.py, google_drive_mcp.py, source.py — MCP 기본, Drive API 보완)
 │   │   │   ├── salary_mcp/                      구현 (server.py, client.py)
 │   │   │   ├── notion/                          구현 (rest.py, server.py, client.py — 읽기 전용,
 │   │   │   │                                          schema.py, mapper.py, blocks.py, card_writer.py,
@@ -46,7 +46,7 @@ ax-job-matching-agent/
 │   │   ├── wiring.py                            구현
 │   │   ├── mcp_servers.py                       구현 (자체 MCP 서버 진입점)
 │   │   ├── checkpoints.py                       구현 (체크포인트 테이블 관리 명령)
-│   │   └── drive_auth.py                        구현 (팀원별 Drive OAuth 최초 인증 명령)
+│   │   └── drive_auth.py                        구현 (팀원별 Drive OAuth 인증·연결 검증 명령)
 │   └── tests/
 │       ├── conftest.py                          오프라인 가드
 │       ├── fixtures/policy/                     가짜 정책 값 (실제 정책 파일과 같은 이름·모양)
@@ -74,7 +74,7 @@ ax-job-matching-agent/
 | wiring | 설정에 따라 구현체를 골라 포트에 주입 | 전부 |
 | mcp_servers | 자체 MCP 서버 진입점. `.env`를 `override=False`로 읽고 wiring으로 앱을 만들어 실행 | wiring, shared |
 | checkpoints | 체크포인트 테이블 관리 명령(`setup`, `check`). `.env`를 `override=False`로 읽는다 | wiring, shared, infrastructure.checkpoint |
-| drive_auth | Drive OAuth 최초 인증·확인 명령(`login`, `check`). `infrastructure/drive/google_drive.py`의 `authenticate`를 재사용하고 브라우저 동의 단계만 넘긴다 | wiring, infrastructure.drive |
+| drive_auth | Drive OAuth 인증·확인·연결 검증 명령(`login`, `check`, `verify`). `infrastructure/drive/google_drive.py`의 `authenticate`를 재사용하고 브라우저 동의와 터미널 승인 단계만 넘긴다 | wiring, infrastructure.drive, shared |
 
 의존 방향과 금지 import는 `backend/tests/test_architecture.py`가 검사한다. `wiring`, `mcp_servers`, `checkpoints`, `drive_auth`는 조립 계층이라 어느 계층도 import하지 않는다.
 
@@ -177,7 +177,8 @@ ax-job-matching-agent/
 | `SalaryReference.salary_band(years, base_pay) -> SalaryCheck` | `infrastructure/salary_mcp/client.SalaryMCPClient` | 구현 |
 | `NotionWorkspace.check_connection() -> NotionStatus`, `.describe_target() -> dict[str, str]` | `infrastructure/notion/client.NotionMCPClient` | 구현 (읽기 전용) |
 | 카드 발행(`CardPublisher`) | `application/cards/publishing.CardPublishingService` + `infrastructure/notion/card_gateway.NotionMCPCardGateway` | 구현, wiring 미연결 (계약은 [Notion Card Design](../lab/docs/notion-card-design.md) §6. 지금은 임시 계약 `application/contracts.py`에 있고 `ports.py` 이관은 §7) |
-| 문서 수집·파서·tracing | — | 예정 (해당 기능 PR에서 포트 추가) |
+| 문서 수집(`DocumentSource.fetch(ref) -> bytes`, 임시 계약 `application/contracts.py`) | `infrastructure/drive/source.DriveDocumentSource` | 구현, wiring 미연결 (아래 Google Drive MCP) |
+| 문서 파서·tracing | — | 예정 (해당 기능 PR에서 포트 추가) |
 | 체크포인트 (포트 없음, LangGraph `BaseCheckpointSaver`) | `InMemorySaver` / `infrastructure/checkpoint/postgres` (`AsyncPostgresSaver`) | 구현 (아래 체크포인트) |
 
 **정책 (Public/Private)**
@@ -209,6 +210,15 @@ ax-job-matching-agent/
   - `NOTION_ENV`가 dev/prod 쌍 하나를 고른다. 다른 쌍으로 대체하지 않는다.
   - Notion 토큰은 Notion MCP 서버 프로세스만 갖는다. `NOTION_MCP_AUTH_TOKEN`은 integration 토큰과 달라야 한다.
   - 대상 DB의 data source는 정확히 하나여야 한다. 카드 생성·수정은 [Notion Card Design](../lab/docs/notion-card-design.md)을 따라 구현했고 승인 전에는 연결하지 않는다.
+
+**Google Drive MCP (지원서 읽기, 외부 서버)**
+- Google의 원격 Drive MCP(`drivemcp.googleapis.com/mcp/v1`)를 MCP 프로토콜 2026-07-28로 쓴다. 서버는 상태를 두지 않아 요청마다 `_meta`로 클라이언트 기능을 받으므로, `server/discover`로 연결한다. 예전 `initialize` 연결은 승인(form elicitation) 기능을 전달하지 못해 `-32021`(MissingRequiredClientCapability)을 받는다. 다른 버전으로 협상되면 연결을 거절한다.
+- 권한은 `drive.readonly` 하나다. 도구는 `search_files`·`get_file_metadata`·`download_file_content`만 허용하고, 모든 호출을 Drive API로 다시 확인한 폴더 직속 파일 목록 안으로 제한한다. 다운로드는 Drive API의 크기·MD5와 맞춰 본 뒤 메모리로만 넘긴다.
+- 승인 요청은 자동으로 수락하지 않는다. 호출자가 `approver`를 넘기고, 기본값은 거절이다(`drive_auth verify --approve`만 터미널에서 사람에게 묻는다). 접근 토큰은 세션 중에도 메모리에서 갱신한다.
+- 오류를 나눠 올린다: `ApprovalRequired`(-32021, 서버가 승인을 묻지 않음), `ApprovalDenied`(승인 거절), `AdminPolicyBlocked`(관리자 정책), `ListingIncomplete`(검색이 폴더 파일 일부를 빼고 돌려줌). 호출자 코드에서 난 오류는 세션이 감추지 않는다.
+- 실측(2026-12): 로그인한 계정이 **소유한** 파일은 승인 없이 9/9 다운로드·해시 검증을 통과했다. 다른 계정이 소유하고 공유한 파일은 메타데이터 조회에 승인을 묻지만 다운로드는 묻지 않고 `-32021`로 거절된다. 그래서 MCP 경로는 폴더 소유 계정에서만 끝까지 동작한다. 근거: [Drive MCP Verification](../lab/docs/drive-mcp-verification.md).
+- 경로 구분(`source.DriveDocumentSource`): MCP가 기본이다. `api_fallback=True`일 때만, MCP가 그 파일을 줄 수 없는 경우(`ApprovalRequired`, `ListingIncomplete`) 같은 토큰·같은 폴더 경계·같은 해시 검사로 Drive API를 쓴다. 승인 거절·관리자 차단·경계·인증 오류는 우회하지 않는다. 어느 경로로 받았는지 `served`에 남긴다.
+- 운영 전제(제안, §7): 지금은 폴더 소유자 계정에서 MCP로 E2E를 검증하고, 팀원은 개인 OAuth를 유지하며 공유 폴더 접근이 막히면 Drive API로 보완한다. 서비스 인증의 중앙화는 뒤로 미룬다.
 
 **체크포인트 (LangGraph)**
 - 별도 포트를 두지 않고 LangGraph의 `BaseCheckpointSaver`를 쓴다. `wiring.build_checkpointer`가 앱 수명 동안 열고 닫는 async context manager로 넘기고, 그래프는 받은 것을 `compile(checkpointer=...)`에 넣기만 한다. application은 `langgraph.checkpoint.postgres`와 psycopg를 import하지 않는다.
@@ -277,6 +287,7 @@ ax-job-matching-agent/
 - 순위에서 빠진 지원자(시스템 원인)의 사람 검토 경로 — 카드와 별도
 - 근거 추출 노드와 기준 연결(links) 태깅의 담당
 - 지원서 원본 위치 형식 (Drive 파일 ID 등)
+- Drive 서비스 인증의 중앙화 — MCP는 폴더를 소유한 계정에서만 다운로드까지 된다. 운영 폴더를 어느 계정이 소유하고 백엔드가 어떤 인증으로 읽을지, Drive API 보완 경로를 운영에서도 켤지
 - Deep Agent 호출 조건, 횟수, 예산, 허용 도구
 - 문서 파서 선택과 연동 방식, 글자 추출 실패 기준의 값(평가 정책의 `min_text_chars`)
 - API 형태 (배치 실행, 재선별, 결과 조회)와 평가 결과 판 식별 방식
