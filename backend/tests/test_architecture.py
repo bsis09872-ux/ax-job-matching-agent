@@ -5,7 +5,7 @@ application/     ports, use cases, graph: no infrastructure, presentation, SDKs
 infrastructure/  adapters: may use application ports and domain, not graph or UI
 presentation/    may use application and domain, never infrastructure directly
 shared/          settings and errors only
-wiring, mcp_servers, checkpoints  composition roots: no layer may import them
+wiring, mcp_servers, checkpoints, drive_auth  composition roots: no layer may import them
 """
 
 import ast
@@ -48,6 +48,7 @@ RULES = {
             "main",
             "mcp_servers",
             "checkpoints",
+            "drive_auth",
         )
     ),
     # The graph receives a checkpointer from wiring; it never opens one itself.
@@ -62,6 +63,7 @@ RULES = {
             "main",
             "mcp_servers",
             "checkpoints",
+            "drive_auth",
         )
     ),
     "infrastructure": (
@@ -72,12 +74,14 @@ RULES = {
         f"{OWN}.main",
         f"{OWN}.mcp_servers",
         f"{OWN}.checkpoints",
+        f"{OWN}.drive_auth",
     ),
     "presentation": (
         f"{OWN}.infrastructure",
         f"{OWN}.wiring",
         f"{OWN}.mcp_servers",
         f"{OWN}.checkpoints",
+        f"{OWN}.drive_auth",
     ),
     "shared": tuple(
         f"{OWN}.{layer}"
@@ -89,6 +93,7 @@ RULES = {
             "wiring",
             "mcp_servers",
             "checkpoints",
+            "drive_auth",
         )
     ),
 }
@@ -136,6 +141,7 @@ def test_rules_detect_a_violation():
     assert not forbidden(f"{OWN}.application.ports", RULES["infrastructure"])
     assert all(forbidden(f"{OWN}.mcp_servers", rules) for rules in RULES.values())
     assert all(forbidden(f"{OWN}.checkpoints", rules) for rules in RULES.values())
+    assert all(forbidden(f"{OWN}.drive_auth", rules) for rules in RULES.values())
     assert forbidden("psycopg_pool", RULES["application"])
     assert forbidden("langgraph.checkpoint.postgres.aio", RULES["application"])
     assert not forbidden("langgraph.checkpoint.base", RULES["application"])

@@ -38,7 +38,8 @@ ax-job-matching-agent/
 │   │   ├── shared/                              구현 (config.py, errors.py, aio.py)
 │   │   ├── wiring.py                            구현
 │   │   ├── mcp_servers.py                       구현 (자체 MCP 서버 진입점)
-│   │   └── checkpoints.py                       구현 (체크포인트 테이블 관리 명령)
+│   │   ├── checkpoints.py                       구현 (체크포인트 테이블 관리 명령)
+│   │   └── drive_auth.py                        구현 (팀원별 Drive OAuth 최초 인증 명령)
 │   └── tests/
 │       ├── conftest.py                          오프라인 가드
 │       ├── fixtures/policy/                     가짜 정책 값 (실제 정책 파일과 같은 이름·모양)
@@ -66,8 +67,9 @@ ax-job-matching-agent/
 | wiring | 설정에 따라 구현체를 골라 포트에 주입 | 전부 |
 | mcp_servers | 자체 MCP 서버 진입점. `.env`를 `override=False`로 읽고 wiring으로 앱을 만들어 실행 | wiring, shared |
 | checkpoints | 체크포인트 테이블 관리 명령(`setup`, `check`). `.env`를 `override=False`로 읽는다 | wiring, shared, infrastructure.checkpoint |
+| drive_auth | Drive OAuth 최초 인증·확인 명령(`login`, `check`). `infrastructure/drive/google_drive.py`의 `authenticate`를 재사용하고 브라우저 동의 단계만 넘긴다 | wiring, infrastructure.drive |
 
-의존 방향과 금지 import는 `backend/tests/test_architecture.py`가 검사한다. `wiring`, `mcp_servers`, `checkpoints`는 조립 계층이라 어느 계층도 import하지 않는다.
+의존 방향과 금지 import는 `backend/tests/test_architecture.py`가 검사한다. `wiring`, `mcp_servers`, `checkpoints`, `drive_auth`는 조립 계층이라 어느 계층도 import하지 않는다.
 
 ## 3. 실행 흐름과 LangGraph · Deep Agents 경계
 
