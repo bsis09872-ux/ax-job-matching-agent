@@ -64,6 +64,20 @@ Drive → KorDoc(markdown) → 규칙 기반 마스킹 → 근거 추출(LLM) �
 
 ## 4. WBS 7.1 · 7.5 실행 절차
 
+### 프롬프트 등록 직후 점검 순서
+
+근거 추출 프롬프트(영민 님 담당)가 등록되면 아래 순서로 바로 합성 1건 E2E를 돌릴 수 있게 준비해 둔다. 1~3은 비용이 들지 않는다.
+
+1. **환경**: 저장소 루트를 최신 `main`으로 맞추고 `uv sync --locked`. `.env`에 `JOB_MATCHING_CHECKPOINTER=postgres`, `JOB_MATCHING_KORDOC_TIMEOUT_SECONDS`(양수), 모델 세 값, `JOB_MATCHING_PROMPT_*` 여섯 이름이 있어야 한다. `OPENAI_API_KEY`는 시스템 환경변수로 둘 수 있다(`.env`는 `override=False`로 읽어 이미 있는 값을 덮지 않는다. 시스템 변수를 바꾼 뒤에는 터미널을 새로 연다).
+2. **로컬 점검**
+   ```powershell
+   uv run --locked python -m job_matching.checkpoints check     # "current"여야 한다
+   $env:JOB_MATCHING_TEST_KORDOC_NODE = '<node 경로>'; $env:JOB_MATCHING_TEST_KORDOC_CLI = '<kordoc CLI 경로>'
+   uv run --locked pytest -q backend/tests/unit/infrastructure/parsers/test_kordoc_engine.py
+   ```
+3. **설정 점검**: 프롬프트 이름이 비어 있으면 `evaluate run`은 Drive·KorDoc·모델·Langfuse를 부르기 전에 빠진 변수 이름을 알리고 멈춘다(exit 1).
+4. **승인 후**: 이름을 채우면 `evaluate`가 문서를 열기 전에 Langfuse에서 여섯 프롬프트를 한 번씩 조회한다(외부 호출). 하나라도 없으면 해당 `JOB_MATCHING_PROMPT_*` 이름으로 멈춘다. 통과하면 아래 절차로 합성 1건을 실행하고 C1~C5 기대값과 저장·재개·복원(`show`, `resume`)을 확인한다.
+
 ### 사전 확인
 
 저장소 루트에서 PowerShell을 사용합니다. 실제 API 실행 전 테스트 파일 범위, 비용, 전송 데이터와 저장 위치를 승인받습니다. 합성 1건 승인은 전체 세트나 대조군 실행에 적용되지 않습니다.
