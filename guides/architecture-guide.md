@@ -21,6 +21,7 @@ ax-job-matching-agent/
 │   │   │                                              ranking.py, selection.py, salary_band.py)
 │   │   ├── application/
 │   │   │   ├── ports.py                         구현
+│   │   │   ├── tracing.py                       구현 (RunTracer 포트, 기본 NoTracing)
 │   │   │   ├── card.py, card.md.j2              구현 (카드 렌더러와 템플릿)
 │   │   │   ├── deep_agent.py                    구현
 │   │   │   ├── contracts.py                     임시 계약 (미합의 포트 — 합의되면 ports.py로)
@@ -38,7 +39,7 @@ ax-job-matching-agent/
 │   │   │   │                                          card_gateway.py — 카드 쓰기, 승인 전 미연결)
 │   │   │   ├── checkpoint/postgres.py           구현 (LangGraph PostgreSQL checkpointer)
 │   │   │   ├── private/policy_loader.py         구현
-│   │   │   ├── langfuse/prompts.py              구현 (tracing 예정)
+│   │   │   ├── langfuse/                        구현 (prompts.py, client.py · tracing.py — 메타데이터만 보내는 실행 추적, wiring 미연결)
 │   │   │   ├── deep_agents/                     구현 (null_explorer.py — 기본, explorer.py · sdk.py — Deep Agents 어댑터,
 │   │   │   │                                          wiring 미연결, 기본 비활성)
 │   │   │   ├── parsers/kordoc_parser.py         구현 (KorDoc PDF 파서 — 운영 조립에서 Markdown, OCR 끔)
@@ -186,7 +187,7 @@ ax-job-matching-agent/
   - 반환 근거는 허용 문서의 원문에 글자 그대로 있는 인용만 남긴다. 그 뒤에도 그래프의 `usable_evidence`와 domain 근거 장부 검증을 거친다.
   - 프롬프트는 `PromptProvider`로 받는다(이름은 생성자 인자, 원문은 Langfuse). 요청 값은 데이터(JSON)로 따로 넘긴다.
   - 협의 항목: 호출 조건·횟수, 예산 값과 그 정책 파일 위치, 허용 도구 목록, step 정의, 프롬프트 이름·변수, 문서 참조(`document_ref`) 형식과 `MaskedDocumentSource`의 포트 승격 여부.
-- 실행 시간·토큰·비용 추적은 Langfuse tracing 어댑터로 기록한다 (예정).
+- 실행 시간·토큰·비용 추적은 `RunTracer`(`application/tracing.py`)로 기록한다. 유스케이스가 그래프 실행마다 tracer의 config(callbacks·metadata)를 붙이고 끝나면 flush한다. 기본은 `NoTracing`이고, Langfuse 어댑터는 입력·출력·오류 메시지를 보내지 않는다([Langfuse Guide](langfuse-guide.md) §8).
 
 ## 4. 포트와 Public/Private 연결 — `application/ports.py` (구현)
 
@@ -200,7 +201,7 @@ ax-job-matching-agent/
 | 카드 발행(`CardPublisher`) | `application/cards/publishing.CardPublishingService` + `infrastructure/notion/card_gateway.NotionMCPCardGateway` | 구현, wiring 미연결 (계약은 [Notion Card Design](../lab/docs/notion-card-design.md) §6. 지금은 임시 계약 `application/contracts.py`에 있고 `ports.py` 이관은 §7) |
 | 문서 수집(`DocumentSource.fetch(ref) -> bytes`, 임시 계약 `application/contracts.py`) | `infrastructure/drive/source.DriveDocumentSource` | 구현, wiring 미연결 (아래 Google Drive MCP) |
 | 문서 파서(`DocumentParser.parse(data, kind) -> str`, 임시 계약 `application/contracts.py`) | `infrastructure/parsers/kordoc_parser.KordocParser` | 구현, 운영 조립 연결 (Markdown·OCR 끔으로 합의, 제한 시간·워커 수 미결, [KorDoc Parser Guide](kordoc-parser-guide.md)) |
-| tracing | — | 예정 (해당 기능 PR에서 포트 추가) |
+| `RunTracer.run_config(run)`, `.flush()` (`application/tracing.py`) | `NoTracing`(기본) / `infrastructure/langfuse/tracing.LangfuseRunTracer` | 구현, wiring 미연결 (활성화 변수 미정) |
 | 체크포인트 (포트 없음, LangGraph `BaseCheckpointSaver`) | `InMemorySaver` / `infrastructure/checkpoint/postgres` (`AsyncPostgresSaver`) | 구현 (아래 체크포인트) |
 
 **정책 (Public/Private)**
