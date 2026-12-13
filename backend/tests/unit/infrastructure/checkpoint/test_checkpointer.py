@@ -16,6 +16,7 @@ from typing import Annotated, TypedDict
 
 import pytest
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph import END, START, StateGraph
 from pydantic import ValidationError
 
@@ -214,6 +215,7 @@ def test_postgres_backend_opens_the_pool_with_the_configured_limits(monkeypatch)
             assert saver is sentinel
 
     aio.run(scenario())
+    assert isinstance(seen.pop("serde"), JsonPlusSerializer)
     assert seen == {
         "conninfo": URL,
         "min_size": 2,
