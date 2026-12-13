@@ -26,6 +26,7 @@ Provisional (not agreed — see guides/kordoc-parser-guide.md §미결):
 import asyncio
 import os
 import shutil
+import sys
 import tempfile
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -34,6 +35,7 @@ from typing import Any, Literal, Protocol
 
 from kordoc import (
     AsyncKordocClient,
+    KordocClient,
     KordocConfig,
     KordocError,
     KordocStartError,
@@ -150,6 +152,32 @@ def worker_config(settings: KordocSettings, temp_dir: str) -> KordocConfig:
     )
 
 
+class _ThreadedClient:
+    """Use the SDK-owned loop when psycopg requires a Windows selector."""
+
+    def __init__(self, config: KordocConfig) -> None:
+        self._client = KordocClient(config)
+
+    async def start(self) -> None:
+        await asyncio.to_thread(self._client.start)
+
+    async def parse(self, file: str, *, timeout: float | None, **options: Any) -> Any:
+        return await asyncio.to_thread(
+            self._client.parse, file, timeout=timeout, **options
+        )
+
+    async def aclose(self) -> None:
+        await asyncio.to_thread(self._client.close)
+
+
+def _client_for_loop(config: KordocConfig) -> _Client:
+    if sys.platform == "win32" and isinstance(
+        asyncio.get_running_loop(), asyncio.SelectorEventLoop
+    ):
+        return _ThreadedClient(config)
+    return AsyncKordocClient(config)
+
+
 class KordocParser:
     """``async with KordocParser(settings) as parser: text = await parser.parse(...)``.
 
@@ -161,7 +189,7 @@ class KordocParser:
         self,
         settings: KordocSettings,
         *,
-        client_factory: Callable[[KordocConfig], _Client] = AsyncKordocClient,
+        client_factory: Callable[[KordocConfig], _Client] = _client_for_loop,
     ) -> None:
         self._settings = settings
         self._factory = client_factory
