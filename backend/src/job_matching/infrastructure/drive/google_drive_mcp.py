@@ -3,15 +3,12 @@
 import asyncio
 import base64
 import binascii
-import json
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from typing import Any
 
 import httpx2
 from google.oauth2.credentials import Credentials
-from jsonschema import Draft202012Validator
-from jsonschema.exceptions import SchemaError, ValidationError
 from mcp import ClientSession, types
 from mcp.client.streamable_http import streamable_http_client
 
@@ -30,6 +27,14 @@ from job_matching.infrastructure.drive.google_drive import (
     validate_pdf,
     verify_pdf,
 )
+from job_matching.infrastructure.mcp import client as mcp_client
+from job_matching.infrastructure.mcp.client import payload
+from job_matching.infrastructure.mcp.errors import MCPCallError
+
+# Shared helpers keep their historical names in this module.
+_schema = mcp_client.local_schema
+_validate = mcp_client.validate_payload
+_decline_elicitation = mcp_client.decline_elicitation
 
 ALLOWED_TOOLS = frozenset(
     {"get_file_metadata", "search_files", "download_file_content"}
@@ -38,39 +43,6 @@ ALLOWED_TOOLS = frozenset(
 
 def mcp_query(folder: str) -> str:
     return f"parentId = '{identifier(folder)}' and {file_filter()}"
-
-
-def _schema(schema: Any) -> Draft202012Validator:
-    """Validate schemas locally; remote reference resolution is forbidden."""
-
-    def check_refs(node: Any) -> None:
-        if isinstance(node, dict):
-            for key, value in node.items():
-                if key in {"$ref", "$dynamicRef"} and (
-                    not isinstance(value, str) or not value.startswith("#")
-                ):
-                    raise BoundaryError("Remote schema references are forbidden")
-                check_refs(value)
-        elif isinstance(node, list):
-            for value in node:
-                check_refs(value)
-
-    check_refs(schema)
-    try:
-        Draft202012Validator.check_schema(schema)
-        return Draft202012Validator(schema)
-    except (SchemaError, TypeError):
-        raise BoundaryError("Invalid tool schema") from None
-
-
-def _validate(value: Any, schema: Any) -> None:
-    validator = _schema(schema)
-    try:
-        validator.validate(value)
-    except ValidationError:
-        raise BoundaryError("Tool payload does not match its schema") from None
-    except Exception:
-        raise BoundaryError("Tool schema could not be resolved locally") from None
 
 
 def validate_call(
@@ -103,50 +75,10 @@ def validate_call(
 
 async def discover_tools(session: ClientSession) -> dict[str, Any]:
     """Discover paginated schemas but expose only the three allowed read tools."""
-    tools, cursor, cursors = {}, None, set()
-    while True:
-        try:
-            response = await session.list_tools(
-                params=types.PaginatedRequestParams(cursor=cursor)
-            )
-        except Exception:
-            raise DriveError("MCP tool discovery failed") from None
-        for tool in response.tools:
-            if tool.name not in ALLOWED_TOOLS:
-                continue
-            if tool.name in tools:
-                raise BoundaryError("Duplicate MCP tool definition")
-            definition = tool.model_dump(by_alias=True, exclude_none=True)
-            _schema(definition["inputSchema"])
-            if "outputSchema" in definition:
-                _schema(definition["outputSchema"])
-            tools[tool.name] = definition
-        cursor = response.next_cursor
-        if not cursor:
-            return tools
-        if not isinstance(cursor, str) or cursor in cursors:
-            raise BoundaryError("Invalid or repeated tool cursor")
-        cursors.add(cursor)
-
-
-def payload(result: types.CallToolResult) -> dict[str, Any]:
-    """Read structured JSON without exposing text/error messages to callers."""
-    data = result.structured_content
-    if data is None:
-        for block in result.content:
-            if block.type == "text":
-                try:
-                    data = json.loads(block.text)
-                    break
-                except (ValueError, TypeError):
-                    continue
-    if not isinstance(data, dict):
-        raise BoundaryError("No structured JSON object in tool result")
-    return data
-
-
-async def _decline_elicitation(_context: Any, _params: Any) -> types.ElicitResult:
-    return types.ElicitResult(action="decline")
+    try:
+        return await mcp_client.discover_tools(session, ALLOWED_TOOLS)
+    except MCPCallError:
+        raise DriveError("MCP tool discovery failed") from None
 
 
 @asynccontextmanager
