@@ -84,6 +84,7 @@ def finalize(state: ApplicantState) -> dict:
         supplement=state.get("supplement")
         or SupplementRecord(submitted=app.portfolio_submitted),
         salary=state.get("salary"),
+        salary_status=state.get("salary_status", "pending"),
         issues=issues + new,
         policy_version=policy.version,
         rubric_version=policy.rubric_version,
