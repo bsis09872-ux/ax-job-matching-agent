@@ -275,9 +275,21 @@ async def test_no_final_result_keeps_pending():
 
 async def test_missing_track_weights_is_a_policy_issue():
     w = world_with(*s.STRONG)
-    out = await run(w, s.application("A", track="신입"))
+    weights = s.bundle().evaluation.weights
+    out = await run(
+        w, s.application("A", track="신입"), weights={"경력": weights["경력"]}
+    )
     assert [i.stage for i in out["result"].issues] == ["정책"]
     assert not out["result"].rankable
+
+
+async def test_each_track_is_scored_with_its_own_weights():
+    scores = {}
+    for track in ("신입", "경력"):
+        out = await run(world_with(*s.STRONG), s.application("A", track=track))
+        assert out["result"].rankable
+        scores[track] = out["result"].score
+    assert scores["신입"] != scores["경력"]
 
 
 # ── salary reference (graceful degradation) ─────────────
