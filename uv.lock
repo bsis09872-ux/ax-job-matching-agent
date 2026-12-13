@@ -78,6 +78,7 @@ dependencies = [
     { name = "httpx2" },
     { name = "jinja2" },
     { name = "jsonschema" },
+    { name = "kordoc" },
     { name = "langchain" },
     { name = "langchain-core" },
     { name = "langfuse" },
@@ -116,6 +117,7 @@ requires-dist = [
     { name = "httpx2", specifier = ">=2.18.1" },
     { name = "jinja2", specifier = ">=3.1.6" },
     { name = "jsonschema", specifier = ">=4.26.0" },
+    { name = "kordoc", specifier = ">=0.2.1" },
     { name = "langchain", specifier = ">=1.5.3" },
     { name = "langchain-core", specifier = ">=1.9.2" },
     { name = "langfuse", specifier = ">=5.3.0" },
@@ -922,6 +924,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/02/49/9d1284d0dc65e2c757b74c6687b6d319b02f822ad039e5c512df9194d9dd/jupyter_core-5.9.1.tar.gz", hash = "sha256:4d09aaff303b9566c3ce657f580bd089ff5c91f5f89cf7d8846c3cdf465b5508", size = 89814, upload-time = "2025-10-16T19:19:18.444Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/e7/e7/80988e32bf6f73919a113473a604f5a8f09094de312b9d52b79c2df7612b/jupyter_core-5.9.1-py3-none-any.whl", hash = "sha256:ebf87fdc6073d142e114c72c9e29a9d7ca03fad818c5d300ce2adc1fb0743407", size = 29032, upload-time = "2025-10-16T19:19:16.783Z" },
+]
+
+[[package]]
+name = "kordoc"
+version = "0.2.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/48/46/e59c190fc3d3fa7ef01b9ed45b8db8b47baabf712cc097d5752391e09333/kordoc-0.2.1.tar.gz", hash = "sha256:54d825986c85e60f18fa1d45ead1a72ac5295d5da804c0904cd98a13374e181f", size = 45120, upload-time = "2026-10-21T14:57:32.8Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/f8/14/0881cea290b6838199af3f74a6bca76cc1140e1623712c136a4d23253d53/kordoc-0.2.1-py3-none-any.whl", hash = "sha256:249888861e46eea35f7216da6b2791b801583bb171e9442bf7c6c6a5fbeacb47", size = 29124, upload-time = "2026-10-21T14:57:31.468Z" },
 ]
 
 [[package]]
