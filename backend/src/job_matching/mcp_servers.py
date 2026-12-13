@@ -1,6 +1,7 @@
 """Run this project's own MCP servers over Streamable HTTP.
 
     uv run python -m job_matching.mcp_servers salary
+    uv run python -m job_matching.mcp_servers notion
 
 This is a composition root next to wiring: it loads <repo>/.env without
 overriding the process environment, builds the app through wiring and serves it.
@@ -15,9 +16,14 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from job_matching import wiring
-from job_matching.shared.config import SalaryMCPSettings, Settings
+from job_matching.shared.config import (
+    NotionMCPSettings,
+    NotionSettings,
+    SalaryMCPSettings,
+    Settings,
+)
 
-SERVERS = ("salary",)
+SERVERS = ("salary", "notion")
 DEFAULT_ENV_FILE = wiring.REPOSITORY_ROOT / ".env"
 
 
@@ -27,6 +33,11 @@ def build(name: str) -> tuple[object, str, int]:
         salary = SalaryMCPSettings()
         port = salary.require_port()
         return wiring.build_salary_mcp_app(Settings(), salary), salary.host, port
+    if name == "notion":
+        notion_mcp = NotionMCPSettings()
+        port = notion_mcp.require_port()
+        app = wiring.build_notion_mcp_app(NotionSettings(), notion_mcp)
+        return app, notion_mcp.host, port
     raise ValueError(f"Unknown MCP server {name!r}")
 
 
