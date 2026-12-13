@@ -16,6 +16,7 @@ from job_matching.application.card import render_card
 from job_matching.application.graph.batch import build_card, latest_results
 from job_matching.application.use_cases.batch import batch_thread_id
 from job_matching.application.use_cases.policies import PolicyBundle
+from job_matching.domain.ranking import SCOPE_ORDER
 from job_matching.domain.state import (
     EvaluationResult,
     Level,
@@ -117,7 +118,7 @@ def _order(view: ApplicantView) -> tuple:
     rank = view.rank
     return (
         rank is None,
-        rank.scope if rank else "",
+        SCOPE_ORDER.index(rank.scope) if rank else 0,
         rank.rank if rank else 0,
         view.application_id,
     )
