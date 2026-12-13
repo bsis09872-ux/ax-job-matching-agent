@@ -1,5 +1,5 @@
 import json
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
@@ -135,3 +135,76 @@ def test_consent_uses_a_free_loopback_port_and_hides_the_url():
     assert kwargs["timeout_seconds"] > 0
     # The default message prints the authorization URL, which carries the client.
     assert "{url}" not in kwargs["authorization_prompt_message"]
+
+
+# ── verify ────────────────────────────────────────────────
+
+
+def test_verify_reports_paths_and_counts_only(repo, capsys):
+    async def fake_verify(settings, credentials, *, approve, api_fallback):
+        assert (approve, api_fallback) == (True, False)
+        print("downloaded and checksum-verified: mcp 9, api 0, failed 0")
+        return 0
+
+    with (
+        patch.object(drive_auth, "authenticate", return_value=granted()) as auth,
+        patch.object(drive_auth, "verify", side_effect=fake_verify),
+    ):
+        assert drive_auth.main(["verify", "--approve"], env_file=None, root=repo) == 0
+    assert auth.call_args.kwargs["authorize"] is None  # verify never opens a browser
+    out = capsys.readouterr().out
+    assert "mcp 9" in out and "token ready" not in out
+
+
+@pytest.mark.asyncio
+async def test_verify_counts_mcp_api_and_failures(capsys):
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+
+    from job_matching.infrastructure.drive.google_drive_mcp import ApprovalRequired
+
+    @asynccontextmanager
+    async def session(_credentials, _endpoint, *, approver):
+        assert approver is drive_auth.deny_all
+        yield SimpleNamespace(protocol="2026-07-28")
+
+    class Source:
+        def __init__(self, *_args, api_fallback):
+            self.listed_by = "mcp"
+
+        async def list_pdfs(self):
+            return ["a", "b"]
+
+        async def fetch(self, ref):
+            if ref == "b":
+                raise ApprovalRequired("fixed")
+
+        def counts(self):
+            return {"mcp": 1, "api": 0}
+
+    settings = SimpleNamespace(mcp_url="u", folder_id="folder")
+    with (
+        patch.object(drive_auth, "create_drive_service"),
+        patch.object(drive_auth, "open_mcp_session", session),
+        patch.object(drive_auth, "DriveMCP") as drive,
+        patch.object(drive_auth, "DriveDocumentSource", Source),
+    ):
+        drive.return_value.discover = AsyncMock()
+        code = await drive_auth.verify(
+            settings, Mock(), approve=False, api_fallback=False
+        )
+    assert code == 1
+    out = capsys.readouterr().out
+    assert "listing: mcp (2 PDF)" in out
+    assert "mcp 1, api 0, failed 1" in out
+    assert "ApprovalRequired: 1" in out
+
+
+@pytest.mark.asyncio
+async def test_terminal_approval_defaults_to_deny(capsys):
+    from job_matching.infrastructure.drive.google_drive_mcp import ApprovalRequest
+
+    request = ApprovalRequest("text", ("ALLOW_ONCE", "DENY_ONCE"), ("Allow", "Deny"))
+    for raw, expected in [("1", "ALLOW_ONCE"), ("", None), ("9", None), ("0", None)]:
+        with patch("builtins.input", return_value=raw):
+            assert await drive_auth.ask_on_terminal(request) == expected

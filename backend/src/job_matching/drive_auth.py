@@ -1,17 +1,25 @@
-"""Authorize this machine's Google account for read-only Drive access.
+"""Authorize this machine's Google account for read-only Drive access, and verify it end to end.
 
-    uv run python -m job_matching.drive_auth login   # first consent, or re-consent
-    uv run python -m job_matching.drive_auth check   # reuse or refresh, no browser
+    uv run python -m job_matching.drive_auth login    # first consent, or re-consent
+    uv run python -m job_matching.drive_auth check    # reuse or refresh, no browser
+    uv run python -m job_matching.drive_auth verify   # MCP list + download + checksum
+        [--approve]       ask on this terminal when Google requests approval
+        [--api-fallback]  use the Drive API for files MCP cannot serve
 
 A composition root like checkpoints: it loads <repo>/.env without overriding the
 process environment and reuses the OAuth lifecycle in
 infrastructure/drive/google_drive.py (client checks, scope checks, refresh and
-atomic token storage). This module only supplies the browser consent step.
-Output never includes the client secret, tokens, account or authorization URL.
+atomic token storage). This module only supplies the browser consent step and
+the terminal approval prompt.
+Output never includes the client secret, tokens, account, authorization URL,
+file names or file IDs. With --approve, Google's approval text is shown on the
+terminal to the person deciding; it is not logged.
 """
 
 import argparse
+import asyncio
 import sys
+from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -23,8 +31,17 @@ from job_matching.infrastructure.drive.google_drive import (
     DriveError,
     DriveSettings,
     authenticate,
+    create_drive_service,
 )
+from job_matching.infrastructure.drive.google_drive_mcp import (
+    ApprovalRequest,
+    DriveMCP,
+    deny_all,
+    open_mcp_session,
+)
+from job_matching.infrastructure.drive.source import DriveDocumentSource
 from job_matching.infrastructure.mcp.errors import BoundaryError
+from job_matching.shared import aio
 
 DEFAULT_ENV_FILE = wiring.REPOSITORY_ROOT / ".env"
 
@@ -51,6 +68,55 @@ def consent_in_browser(flow):
     )
 
 
+async def ask_on_terminal(request: ApprovalRequest) -> str | None:
+    """Show Google's approval prompt to the person at the terminal. Enter = deny."""
+    print("\nGoogle Drive asks for approval:")
+    print(request.message)
+    for number, (choice, label) in enumerate(
+        zip(request.choices, request.labels, strict=True), 1
+    ):
+        print(f"  {number}. {choice} ({label})")
+    raw = await asyncio.to_thread(input, "Choice number (Enter = deny): ")
+    try:
+        return request.choices[int(raw) - 1] if int(raw) > 0 else None
+    except (ValueError, IndexError):
+        return None
+
+
+async def verify(
+    settings: DriveSettings, credentials, *, approve: bool, api_fallback: bool
+) -> int:
+    """List the folder and download every PDF; each download is checked against
+    the Drive API's size and MD5 before it is counted."""
+    service = create_drive_service(credentials)
+    approver = ask_on_terminal if approve else deny_all
+    failures: Counter[str] = Counter()
+    async with open_mcp_session(
+        credentials, settings.mcp_url, approver=approver
+    ) as connection:
+        drive = DriveMCP(connection, service, settings.folder_id)
+        await drive.discover()
+        source = DriveDocumentSource(
+            drive, service, settings.folder_id, api_fallback=api_fallback
+        )
+        refs = await source.list_pdfs()
+        for ref in refs:
+            try:
+                await source.fetch(ref)
+            except (BoundaryError, DriveError) as e:
+                failures[type(e).__name__] += 1
+        counts = source.counts()
+        print(f"protocol: {connection.protocol}")
+        print(f"listing: {source.listed_by} ({len(refs)} PDF)")
+        print(
+            f"downloaded and checksum-verified: mcp {counts['mcp']}, "
+            f"api {counts['api']}, failed {sum(failures.values())}"
+        )
+        for name, count in sorted(failures.items()):
+            print(f"  failed with {name}: {count}")
+    return 0 if refs and not failures else 1
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -58,7 +124,9 @@ def main(
     root: Path = wiring.REPOSITORY_ROOT,
 ) -> int:
     parser = argparse.ArgumentParser(prog="python -m job_matching.drive_auth")
-    parser.add_argument("command", choices=("login", "check"))
+    parser.add_argument("command", choices=("login", "check", "verify"))
+    parser.add_argument("--approve", action="store_true")
+    parser.add_argument("--api-fallback", action="store_true")
     args = parser.parse_args(argv)
 
     if env_file is not None:
@@ -72,12 +140,21 @@ def main(
                 file=sys.stderr,
             )
             return 1
-        authenticate(
+        credentials = authenticate(
             settings.client_file,
             settings.token_file,
             project_id=settings.project_id,
             authorize=consent_in_browser if args.command == "login" else None,
         )
+        if args.command == "verify":
+            return aio.run(
+                verify(
+                    settings,
+                    credentials,
+                    approve=args.approve,
+                    api_fallback=args.api_fallback,
+                )
+            )
     except AuthenticationRequired:
         print(
             "error: no usable token; run: "
@@ -86,7 +163,7 @@ def main(
         )
         return 1
     except (BoundaryError, DriveError) as e:
-        # Both carry fixed messages written in google_drive.py, never provider text.
+        # All carry fixed messages written in the drive adapters, never provider text.
         print(f"error: {e}", file=sys.stderr)
         return 1
     print("drive oauth: token ready (scope drive.readonly)")
