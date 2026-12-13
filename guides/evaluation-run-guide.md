@@ -51,6 +51,7 @@ uv run --locked python -m job_matching.evaluate show --batch-id ID [--out <결�
 - 설정이 빠지면 Drive·KorDoc·모델을 열기 전에 빠진 이름을 알리고 멈춘다.
 - 여섯 프롬프트는 문서를 열기 전에 한 번씩 조회한다. 하나라도 Langfuse에 없으면(근거 추출 프롬프트는 아직 작성 전) 그 환경변수 이름(`JOB_MATCHING_PROMPT_EXTRACTION` 등)을 알리고 멈춘다. 임시 프롬프트로 대체하거나 등록하지 않는다.
 - 카드 발행처: `--publisher local`(기본, `--cards-dir` 필수) 또는 `--publisher notion`. notion은 `NOTION_MCP_URL`·`NOTION_MCP_AUTH_TOKEN`만 읽고, 서버가 `NOTION_MCP_CARD_WRITES=true`로 떠 있어야 하며, 스키마가 설계와 다르면 서버가 쓰기를 거부한다([Notion Schema Guide](notion-schema-guide.md)). PROD는 `NOTION_PROD_WRITES_ENABLED=true`(별도 승인) 없이는 서버가 시작하지 않는다.
+- Deep Agent 근거 탐색: 기본은 꺼짐(`JOB_MATCHING_DEEP_AGENT_ENABLED=false`). 호출 조건·한도·예산과 새 근거의 사실 종류·기준 연결 규칙이 아직 정해지지 않아, `true`로 켜면 문서·모델·프롬프트를 열기 전에 빠진 항목(탐색 설정, 사실 분류기, 필요하면 `JOB_MATCHING_PROMPT_EXPLORER`와 `deep-agents` extra)을 알리고 멈춘다. 꺼진 채로 대체 실행하지 않는다.
 - 실행 추적: `JOB_MATCHING_TRACING_ENABLED=true`이면 `run`·`resume`이 메타데이터만 Langfuse로 보낸다([Langfuse Guide](langfuse-guide.md) §8). 기본은 꺼짐.
 - 결과 JSON은 `BatchReport`(데모와 같은 모양, `synthetic: false`)다. 카드는 `<카드 폴더>/<배치>--<지원자>.md`와 `cards.json`에 쓰인다.
 
