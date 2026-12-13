@@ -5,7 +5,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import (
+    Field,
+    SecretStr,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from job_matching.shared.errors import ConfigurationError
@@ -152,3 +158,70 @@ class NotionSettings(BaseSettings):
         if not _NOTION_ID.fullmatch(database_id.strip().lower()):
             raise ConfigurationError(f"{prefix}_DATABASE_ID is not a Notion ID")
         return NotionTarget(self.env, token, database_id.strip().lower())
+
+
+CheckpointBackend = Literal["memory", "postgres"]
+
+
+class CheckpointSettings(BaseSettings):
+    """Where LangGraph keeps run checkpoints.
+
+    The backend is always chosen explicitly with JOB_MATCHING_CHECKPOINTER; an unset
+    value is an error, and "postgres" never falls back to memory. "memory" loses
+    every checkpoint when the process ends and is meant for tests and quick runs.
+    """
+
+    model_config = SettingsConfigDict(extra="ignore", populate_by_name=True)
+
+    checkpointer: CheckpointBackend | None = Field(
+        default=None, validation_alias="JOB_MATCHING_CHECKPOINTER"
+    )
+    database_url: SecretStr | None = Field(
+        default=None, validation_alias="DATABASE_URL"
+    )
+    pool_min_size: int = Field(
+        default=1, ge=1, validation_alias="JOB_MATCHING_DB_POOL_MIN_SIZE"
+    )
+    pool_max_size: int = Field(
+        default=5, ge=1, validation_alias="JOB_MATCHING_DB_POOL_MAX_SIZE"
+    )
+    # Seconds to wait for a connection, at start-up and for each checkout.
+    pool_timeout: float = Field(
+        default=10.0, gt=0, validation_alias="JOB_MATCHING_DB_POOL_TIMEOUT_SECONDS"
+    )
+
+    @field_validator("checkpointer", "database_url", mode="before")
+    @classmethod
+    def _blank_is_unset(cls, value: Any) -> Any:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @field_validator("pool_min_size", "pool_max_size", "pool_timeout", mode="before")
+    @classmethod
+    def _blank_keeps_default(cls, value: Any, info: ValidationInfo) -> Any:
+        if isinstance(value, str) and not value.strip():
+            return cls.model_fields[info.field_name].default
+        return value
+
+    @model_validator(mode="after")
+    def _pool_bounds(self) -> "CheckpointSettings":
+        if self.pool_max_size < self.pool_min_size:
+            raise ValueError("JOB_MATCHING_DB_POOL_MAX_SIZE is below the minimum size")
+        return self
+
+    def require_backend(self) -> CheckpointBackend:
+        if self.checkpointer is None:
+            raise ConfigurationError(
+                "JOB_MATCHING_CHECKPOINTER must be 'memory' or 'postgres'"
+            )
+        return self.checkpointer
+
+    def require_database_url(self) -> str:
+        if self.database_url is None:
+            raise ConfigurationError("DATABASE_URL is not set")
+        url = self.database_url.get_secret_value().strip()
+        # The value is never echoed: it carries the password.
+        if not url.startswith(("postgresql://", "postgres://")):
+            raise ConfigurationError("DATABASE_URL must be a postgresql:// URL")
+        return url
