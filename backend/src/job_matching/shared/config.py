@@ -3,8 +3,10 @@
 from pathlib import Path
 from typing import Any
 
-from pydantic import field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from job_matching.shared.errors import ConfigurationError
 
 
 class Settings(BaseSettings):
@@ -33,3 +35,55 @@ class Settings(BaseSettings):
         if isinstance(value, str) and not value.strip():
             return None
         return value
+
+
+class MCPServerSettings(BaseSettings):
+    """Where one of this project's own MCP servers listens and how to reach it.
+
+    The server side reads host, port, allowed_hosts and auth_token; the client side
+    reads url and auth_token. Each server has its own prefix and its own token.
+    Nothing here has a usable default except the loopback bind address.
+    """
+
+    model_config = SettingsConfigDict(extra="ignore")
+
+    host: str = "127.0.0.1"
+    port: int | None = Field(default=None, ge=1, le=65535)
+    url: str | None = None
+    auth_token: SecretStr | None = None
+    # Comma-separated Host header values; required only for a non-loopback bind.
+    allowed_hosts: str = ""
+
+    @field_validator("port", "url", "auth_token", mode="before")
+    @classmethod
+    def _blank_is_unset(cls, value: Any) -> Any:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    def _name(self) -> str:
+        return self.model_config.get("env_prefix", "") or type(self).__name__
+
+    def require_port(self) -> int:
+        if self.port is None:
+            raise ConfigurationError(f"{self._name()}PORT is not set")
+        return self.port
+
+    def require_url(self) -> str:
+        if self.url is None:
+            raise ConfigurationError(f"{self._name()}URL is not set")
+        return self.url
+
+    def require_token(self) -> str:
+        if self.auth_token is None:
+            raise ConfigurationError(f"{self._name()}AUTH_TOKEN is not set")
+        return self.auth_token.get_secret_value()
+
+    def host_allowlist(self) -> list[str]:
+        return [h.strip() for h in self.allowed_hosts.split(",") if h.strip()]
+
+
+class SalaryMCPSettings(MCPServerSettings):
+    """Salary reference MCP server (WBS 4.1): SALARY_MCP_* variables."""
+
+    model_config = SettingsConfigDict(env_prefix="SALARY_MCP_", extra="ignore")

@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from job_matching.application.deep_agent import EvidenceFindings, EvidenceRequest
+from job_matching.domain.state import SalaryCheck
 
 _VARIABLE = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
 
@@ -68,3 +69,14 @@ class EvidenceExplorer(Protocol):
     """Optional Deep Agent boundary. See application/deep_agent.py."""
 
     async def explore(self, request: EvidenceRequest) -> EvidenceFindings: ...
+
+
+class SalaryReference(Protocol):
+    """Salary reference (WBS 4.1), for interview context only.
+
+    Follows the existing contract of domain.salary_band: the MCP tool returns
+    ``salary_band(years, base_pay).model_dump()`` and the caller restores it with
+    ``SalaryCheck.model_validate``. Never used for scores, ranking or selection.
+    """
+
+    async def salary_band(self, years: float, base_pay: int) -> SalaryCheck: ...
