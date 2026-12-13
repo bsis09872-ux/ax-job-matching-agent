@@ -159,3 +159,70 @@ def test_notion_workspace_needs_url_and_its_own_token():
     assert NOTION_MCP_TOKEN not in repr(client)
     with pytest.raises(ConfigurationError, match="NOTION_MCP_AUTH_TOKEN"):
         wiring.build_notion_workspace(NotionMCPSettings(url=url, auth_token=""))
+
+
+def test_policy_bundle_loads_the_four_policies_without_defaults(tmp_path):
+    bundle = wiring.build_policy_bundle(FIXTURES)
+    assert len(bundle.versions) == 4
+    assert bundle.posting.id
+    with pytest.raises(PrivateResourceUnavailable):
+        wiring.build_policy_bundle(tmp_path / "missing")
+
+
+def test_build_graph_compiles_over_given_collaborators():
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    from job_matching.demo import DEMO_SETTINGS, demo_deps
+
+    graph = wiring.build_graph(demo_deps({}), DEMO_SETTINGS, InMemorySaver())
+    assert hasattr(graph, "ainvoke")
+
+
+def test_drive_document_source_is_assembled_mcp_first(monkeypatch):
+    import asyncio
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+
+    from job_matching.infrastructure.drive import google_drive, google_drive_mcp
+
+    calls = []
+    drive = SimpleNamespace(
+        client_file="c", token_file="t", project_id="p", mcp_url="u", folder_id="F"
+    )
+    monkeypatch.setattr(
+        google_drive.DriveSettings, "from_env", classmethod(lambda cls, root: drive)
+    )
+    monkeypatch.setattr(
+        google_drive, "authenticate", lambda *a, **k: calls.append("auth") or "creds"
+    )
+    monkeypatch.setattr(google_drive, "create_drive_service", lambda c: "service")
+
+    @asynccontextmanager
+    async def session(credentials, endpoint, *, approver):
+        calls.append(("session", credentials, endpoint, approver))
+        yield "connection"
+
+    class FakeMCP:
+        def __init__(self, connection, service, folder_id):
+            calls.append(("mcp", connection, service, folder_id))
+
+        async def discover(self):
+            calls.append("discover")
+
+    monkeypatch.setattr(google_drive_mcp, "open_mcp_session", session)
+    monkeypatch.setattr(google_drive_mcp, "DriveMCP", FakeMCP)
+
+    async def scenario():
+        async with wiring.open_drive_document_source(api_fallback=True) as source:
+            return source
+
+    source = asyncio.run(scenario())
+    assert calls == [
+        "auth",
+        ("session", "creds", "u", google_drive_mcp.deny_all),
+        ("mcp", "connection", "service", "F"),
+        "discover",
+    ]
+    from job_matching.infrastructure.drive.source import DriveDocumentSource
+
+    assert isinstance(source, DriveDocumentSource)

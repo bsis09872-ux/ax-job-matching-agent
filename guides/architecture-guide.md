@@ -28,7 +28,7 @@ ax-job-matching-agent/
 │   │   │   ├── cards/                           구현 (models.py, publishing.py — 발행 규칙, 본문은 card.py)
 │   │   │   ├── graph/                           구현 (batch.py, applicant.py, consensus.py, state.py, runtime.py,
 │   │   │   │                                          judges.py — 평가자·충돌 검토, questions.py — 예상 질문, wiring 미연결)
-│   │   │   └── use_cases/                       구현 (policies.py, batch.py)
+│   │   │   └── use_cases/                       구현 (policies.py, batch.py, batch_report.py — 화면용 결과 JSON)
 │   │   ├── infrastructure/
 │   │   │   ├── mcp/                             구현 (client.py, server.py, errors.py — MCP 공통)
 │   │   │   ├── drive/                           구현 (google_drive.py, google_drive_mcp.py, source.py — MCP 기본, Drive API 보완)
@@ -48,7 +48,8 @@ ax-job-matching-agent/
 │   │   ├── wiring.py                            구현
 │   │   ├── mcp_servers.py                       구현 (자체 MCP 서버 진입점)
 │   │   ├── checkpoints.py                       구현 (체크포인트 테이블 관리 명령)
-│   │   └── drive_auth.py                        구현 (팀원별 Drive OAuth 인증·연결 검증 명령)
+│   │   ├── drive_auth.py                        구현 (팀원별 Drive OAuth 인증·연결 검증 명령)
+│   │   └── demo/                                구현 (합성 데이터 로컬 배치 — 운영 경로에서 쓰지 않음)
 │   └── tests/
 │       ├── conftest.py                          오프라인 가드
 │       ├── fixtures/policy/                     가짜 정책 값 (실제 정책 파일과 같은 이름·모양)
@@ -77,8 +78,9 @@ ax-job-matching-agent/
 | mcp_servers | 자체 MCP 서버 진입점. `.env`를 `override=False`로 읽고 wiring으로 앱을 만들어 실행 | wiring, shared |
 | checkpoints | 체크포인트 테이블 관리 명령(`setup`, `check`). `.env`를 `override=False`로 읽는다 | wiring, shared, infrastructure.checkpoint |
 | drive_auth | Drive OAuth 인증·확인·연결 검증 명령(`login`, `check`, `verify`). `infrastructure/drive/google_drive.py`의 `authenticate`를 재사용하고 브라우저 동의와 터미널 승인 단계만 넘긴다 | wiring, infrastructure.drive, shared |
+| demo | 합성 지원자와 결정론적 대역으로 실제 그래프·유스케이스를 돌리는 로컬 배치 명령(`run`, `resume`, `show`, `schema`). 결과는 `synthetic: true`인 `BatchReport` JSON이다 | wiring, application, domain, shared |
 
-의존 방향과 금지 import는 `backend/tests/test_architecture.py`가 검사한다. `wiring`, `mcp_servers`, `checkpoints`, `drive_auth`는 조립 계층이라 어느 계층도 import하지 않는다.
+의존 방향과 금지 import는 `backend/tests/test_architecture.py`가 검사한다. `wiring`, `mcp_servers`, `checkpoints`, `drive_auth`, `demo`는 조립 계층이라 어느 계층도 import하지 않는다. 운영 조립 모듈(`wiring`, `mcp_servers`, `checkpoints`, `drive_auth`)은 `demo`도 import하지 않는다.
 
 ## 3. 실행 흐름과 LangGraph · Deep Agents 경계
 
@@ -125,6 +127,8 @@ ax-job-matching-agent/
 - 포트폴리오 보충 뒤에는 Unknown 기준만 합의에 다시 들어가고, 회차는 이어서 센다.
 - 재시도 횟수·백오프·재요청 횟수·모델 이름은 `GraphSettings`로 주입한다. 코드 기본값은 없다(값은 §7).
 - 정책은 `use_cases.policies.load_policies()`가 네 파일을 한 번에 검증한 `PolicyBundle`로 받는다.
+- 조립: `wiring.build_policy_bundle(policy_dir)`, `wiring.build_graph(deps, settings, checkpointer)`, `wiring.open_drive_document_source(api_fallback=)`(MCP 기본 DocumentSource). 나머지 협력자의 실제 어댑터는 아직 연결 전이라, 로컬 실행은 `job_matching.demo`가 `GraphDeps` 필드마다 대역을 넣고 `demo_deps(files, **real)`로 실제 어댑터를 하나씩 바꿔 끼운다([Local Demo Batch Guide](local-demo-batch-guide.md)).
+- 화면용 결과는 `use_cases.batch_report.build_batch_report(state, synthetic=)`가 만드는 `BatchReport`(`report_version` "1")다. 보상은 레벨과 상태만, 카드 본문은 선별 지원자만 담는다. 필드 구성은 UI와 합의 전 제안이다.
 
 **thread · 재개 규칙 (제안, `use_cases/batch.py`)**
 - 배치 실행 하나가 thread 하나다: `batch:{posting_id}:{batch_id}`. 지원자 서브그래프는 그 안의 checkpoint namespace에 저장된다.

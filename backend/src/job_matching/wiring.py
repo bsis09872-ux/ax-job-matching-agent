@@ -26,7 +26,13 @@ from job_matching.shared.errors import ConfigurationError
 if TYPE_CHECKING:
     from langgraph.checkpoint.base import BaseCheckpointSaver
     from langgraph.checkpoint.serde.base import SerializerProtocol
+    from langgraph.graph.state import CompiledStateGraph
     from starlette.types import ASGIApp
+
+    from job_matching.application.contracts import DocumentSource
+    from job_matching.application.graph.runtime import GraphDeps, GraphSettings
+    from job_matching.application.use_cases.policies import PolicyBundle
+    from job_matching.infrastructure.drive.google_drive_mcp import Approver
 
 # Repository root; Drive credentials are resolved under <root>/secrets.
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
@@ -158,3 +164,62 @@ async def build_checkpointer(
         serde=serde,
     ) as saver:
         yield saver
+
+
+def build_policy_bundle(policy_dir: Path) -> "PolicyBundle":
+    """Load and validate the four batch policies from one folder (no defaults)."""
+    from job_matching.application.use_cases.policies import load_policies
+
+    return load_policies(FilePolicyProvider(resolve_from_root(policy_dir)))
+
+
+def build_graph(
+    deps: "GraphDeps",
+    graph_settings: "GraphSettings",
+    checkpointer: "BaseCheckpointSaver",
+) -> "CompiledStateGraph":
+    """The batch graph over the given collaborators, compiled with the checkpointer.
+
+    Collaborators arrive assembled: each field of GraphDeps is either a real
+    adapter or, for the local demo, a stand-in (job_matching.demo).
+    """
+    from job_matching.application.graph.batch import build_batch_graph
+
+    return build_batch_graph(deps, graph_settings, checkpointer=checkpointer)
+
+
+@asynccontextmanager
+async def open_drive_document_source(
+    *, api_fallback: bool, approver: "Approver | None" = None
+) -> AsyncIterator["DocumentSource"]:
+    """The Drive DocumentSource (MCP first) for the folder in GOOGLE_DRIVE_FOLDER_ID.
+
+    Uses the stored OAuth token without a browser; a missing or expired token
+    raises AuthenticationRequired (run drive_auth login). Approval requests are
+    declined unless an approver is given.
+    """
+    from job_matching.infrastructure.drive.google_drive import (
+        DriveSettings,
+        authenticate,
+        create_drive_service,
+    )
+    from job_matching.infrastructure.drive.google_drive_mcp import (
+        DriveMCP,
+        deny_all,
+        open_mcp_session,
+    )
+    from job_matching.infrastructure.drive.source import DriveDocumentSource
+
+    drive = DriveSettings.from_env(REPOSITORY_ROOT)
+    credentials = authenticate(
+        drive.client_file, drive.token_file, project_id=drive.project_id
+    )
+    service = create_drive_service(credentials)
+    async with open_mcp_session(
+        credentials, drive.mcp_url, approver=approver or deny_all
+    ) as connection:
+        mcp = DriveMCP(connection, service, drive.folder_id)
+        await mcp.discover()
+        yield DriveDocumentSource(
+            mcp, service, drive.folder_id, api_fallback=api_fallback
+        )
