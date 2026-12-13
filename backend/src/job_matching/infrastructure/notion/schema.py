@@ -117,13 +117,19 @@ def _definition(spec: PropertySpec) -> dict[str, Any]:
     return {spec.type: {}}
 
 
-def update_payload(diff: SchemaDiff) -> dict[str, Any]:
-    """PATCH /data_sources/{id} body that only adds properties and options."""
+def update_payload(diff: SchemaDiff, *, add_options: bool = True) -> dict[str, Any]:
+    """PATCH /data_sources/{id} body that only adds properties and options.
+
+    With ``add_options=False`` only missing properties are added and existing
+    properties are left exactly as they are (the schema CLI's mode).
+    """
     if not diff.appliable:
         raise ValueError("Schema has properties of the wrong type; fix them by hand")
     properties: dict[str, Any] = {
         name: _definition(BY_NAME[name]) for name in diff.missing
     }
+    if not add_options:
+        return {"properties": properties}
     for name, lacking in diff.missing_options.items():
         spec = BY_NAME[name]
         keep = diff.existing_options.get(name, [])  # existing options are re-sent
@@ -131,3 +137,40 @@ def update_payload(diff: SchemaDiff) -> dict[str, Any]:
             spec.type: {"options": keep + [{"name": o} for o in lacking]}
         }
     return {"properties": properties}
+
+
+PlanAction = Literal["add", "blocked", "manual"]
+
+
+@dataclass(frozen=True)
+class PlanItem:
+    """One line of the schema plan: names and types only, never values or IDs."""
+
+    action: PlanAction  # add: new property · blocked: wrong type · manual: options
+    name: str
+    type: str
+    detail: str = ""
+
+
+def plan(diff: SchemaDiff) -> list[PlanItem]:
+    """What an additive apply would do, in card design order.
+
+    ``add`` creates a missing property (with its options). ``blocked`` is a
+    wrong type or a differently named title: it stops the apply step and needs
+    a person. ``manual`` is an existing select that lacks options; the schema
+    CLI does not change existing properties, so a person adds them.
+    """
+    items: list[PlanItem] = []
+    for spec in CARD_PROPERTIES:
+        if spec.name in diff.wrong_type:
+            _, actual = diff.wrong_type[spec.name]
+            items.append(PlanItem("blocked", spec.name, spec.type, f"actual: {actual}"))
+        elif spec.name in diff.missing:
+            detail = f"options: {', '.join(spec.options)}" if spec.options else ""
+            items.append(PlanItem("add", spec.name, spec.type, detail))
+        elif spec.name in diff.missing_options:
+            lacking = ", ".join(diff.missing_options[spec.name])
+            items.append(
+                PlanItem("manual", spec.name, spec.type, f"missing options: {lacking}")
+            )
+    return items

@@ -221,17 +221,26 @@ async def check_schema(client, database_id: str) -> tuple[str, schema.SchemaDiff
 
 
 async def apply_schema(
-    client: NotionWriteClient, database_id: str, *, confirm: bool
+    client: NotionWriteClient,
+    database_id: str,
+    *,
+    confirm: bool,
+    add_options: bool = True,
 ) -> schema.SchemaDiff:
-    """Add missing properties and options, then check again.
+    """Add missing properties (and, unless ``add_options=False``, missing
+    select options), then check again.
 
-    Needs ``confirm=True`` (an explicit, approved run). Never deletes or
-    retypes; refuses when a property has the wrong type.
+    Needs ``confirm=True`` (an explicit, approved run). Never deletes, renames
+    or retypes; refuses when a property has the wrong type. The environment
+    check (DEV only) is the caller's: see job_matching.notion_schema.
     """
     if not confirm:
         raise BoundaryError("Schema changes need explicit confirmation")
     source_id, diff = await check_schema(client, database_id)
-    if diff.ok:
+    if not diff.appliable:
+        raise BoundaryError("Card schema has properties of the wrong type")
+    payload = schema.update_payload(diff, add_options=add_options)
+    if not payload["properties"]:
         return diff
-    await client.update_data_source(source_id, schema.update_payload(diff))
+    await client.update_data_source(source_id, payload)
     return (await check_schema(client, database_id))[1]

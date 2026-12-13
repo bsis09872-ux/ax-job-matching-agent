@@ -157,7 +157,7 @@ def create_server(
         name=CHECK_CARD_SCHEMA,
         description=(
             "Dry-run: compare the card database schema with the card design "
-            "(16 properties). Changes nothing."
+            "(15 properties). Changes nothing."
         ),
         annotations=READ_ONLY,
     )
