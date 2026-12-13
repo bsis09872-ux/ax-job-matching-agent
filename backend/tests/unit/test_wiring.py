@@ -4,7 +4,12 @@ import pytest
 
 from job_matching import wiring
 from job_matching.infrastructure.deep_agents.null_explorer import NullEvidenceExplorer
-from job_matching.shared.config import SalaryMCPSettings, Settings
+from job_matching.shared.config import (
+    NotionMCPSettings,
+    NotionSettings,
+    SalaryMCPSettings,
+    Settings,
+)
 from job_matching.shared.errors import ConfigurationError, PrivateResourceUnavailable
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "policy"
@@ -74,3 +79,83 @@ def test_deep_agent_disabled_by_default_and_enabled_needs_adapter(monkeypatch):
     assert isinstance(explorer, NullEvidenceExplorer)
     with pytest.raises(ConfigurationError):
         wiring.build_evidence_explorer(Settings(deep_agent_enabled=True))
+
+
+NOTION_DB = "11111111-2222-3333-4444-555555555555"
+NOTION_DEV = "ntn_fake_dev_token_for_tests_only"
+NOTION_PROD = "ntn_fake_prod_token_for_tests_only"
+NOTION_MCP_TOKEN = "notion-mcp-wiring-token-" + "m" * 16
+
+
+def notion_settings(**overrides):
+    values = {
+        "env": "dev",
+        "dev_token": NOTION_DEV,
+        "dev_database_id": NOTION_DB,
+        "prod_token": NOTION_PROD,
+        "prod_database_id": NOTION_DB.replace("1", "2"),
+    }
+    return NotionSettings(**(values | overrides))
+
+
+def test_notion_env_picks_exactly_one_pair():
+    dev = notion_settings().target()
+    assert dev.environment == "dev"
+    assert dev.token.get_secret_value() == NOTION_DEV
+    prod = notion_settings(env="prod").target()
+    assert prod.token.get_secret_value() == NOTION_PROD
+    assert prod.database_id == NOTION_DB.replace("1", "2")
+
+
+@pytest.mark.parametrize(
+    ("overrides", "variable"),
+    [
+        ({"env": ""}, "NOTION_ENV"),
+        ({"env": "prod", "prod_token": ""}, "NOTION_PROD_TOKEN"),
+        ({"env": "prod", "prod_database_id": " "}, "NOTION_PROD_DATABASE_ID"),
+        ({"dev_database_id": "not-an-id"}, "NOTION_DEV_DATABASE_ID"),
+    ],
+)
+def test_missing_notion_values_never_fall_back(overrides, variable):
+    with pytest.raises(ConfigurationError, match=variable) as caught:
+        notion_settings(**overrides).target()
+    assert NOTION_DEV not in str(caught.value) and NOTION_PROD not in str(caught.value)
+
+
+def test_notion_settings_and_target_hide_tokens():
+    settings = notion_settings()
+    for text in (repr(settings), str(settings.model_dump()), repr(settings.target())):
+        assert NOTION_DEV not in text and NOTION_PROD not in text
+
+
+def test_notion_settings_read_the_environment(monkeypatch):
+    monkeypatch.setenv("NOTION_ENV", "prod")
+    monkeypatch.setenv("NOTION_PROD_TOKEN", NOTION_PROD)
+    monkeypatch.setenv("NOTION_PROD_DATABASE_ID", NOTION_DB)
+    for key in ("NOTION_DEV_TOKEN", "NOTION_DEV_DATABASE_ID"):
+        monkeypatch.delenv(key, raising=False)
+    assert NotionSettings().target().environment == "prod"
+
+
+def test_notion_mcp_app_is_built_without_calling_notion():
+    mcp = NotionMCPSettings(port=8102, auth_token=NOTION_MCP_TOKEN)
+    app = wiring.build_notion_mcp_app(notion_settings(), mcp)
+    assert callable(app)
+
+
+def test_notion_mcp_token_must_differ_from_the_integration_token():
+    mcp = NotionMCPSettings(port=8102, auth_token=NOTION_DEV + "-padding-to-32")
+    clash = notion_settings(dev_token=NOTION_DEV + "-padding-to-32")
+    with pytest.raises(ConfigurationError, match="must differ") as caught:
+        wiring.build_notion_mcp_app(clash, mcp)
+    assert NOTION_DEV not in str(caught.value)
+
+
+def test_notion_workspace_needs_url_and_its_own_token():
+    url = "http://127.0.0.1:8102/mcp"
+    client = wiring.build_notion_workspace(
+        NotionMCPSettings(url=url, auth_token=NOTION_MCP_TOKEN)
+    )
+    assert NOTION_MCP_TOKEN not in repr(client)
+    with pytest.raises(ConfigurationError, match="NOTION_MCP_AUTH_TOKEN"):
+        wiring.build_notion_workspace(NotionMCPSettings(url=url, auth_token=""))

@@ -1,7 +1,9 @@
 """Process settings for wiring. Values come from the environment only."""
 
+import re
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -87,3 +89,66 @@ class SalaryMCPSettings(MCPServerSettings):
     """Salary reference MCP server (WBS 4.1): SALARY_MCP_* variables."""
 
     model_config = SettingsConfigDict(env_prefix="SALARY_MCP_", extra="ignore")
+
+
+class NotionMCPSettings(MCPServerSettings):
+    """Notion MCP server (WBS 4.4): NOTION_MCP_* variables, its own bearer token."""
+
+    model_config = SettingsConfigDict(env_prefix="NOTION_MCP_", extra="ignore")
+
+
+_NOTION_ID = re.compile(r"[0-9a-f]{32}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
+
+@dataclass(frozen=True)
+class NotionTarget:
+    environment: Literal["dev", "prod"]
+    token: SecretStr
+    database_id: str
+
+    def __repr__(self) -> str:
+        return f"NotionTarget(environment={self.environment!r})"
+
+
+class NotionSettings(BaseSettings):
+    """Notion integration pairs. NOTION_ENV picks one; the other is never used.
+
+    Only the Notion MCP server process reads these. A missing value in the chosen
+    environment is an error; there is no fallback to the other environment.
+    """
+
+    model_config = SettingsConfigDict(env_prefix="NOTION_", extra="ignore")
+
+    env: Literal["dev", "prod"] | None = None
+    dev_token: SecretStr | None = None
+    dev_database_id: str | None = None
+    prod_token: SecretStr | None = None
+    prod_database_id: str | None = None
+
+    @field_validator(
+        "env",
+        "dev_token",
+        "dev_database_id",
+        "prod_token",
+        "prod_database_id",
+        mode="before",
+    )
+    @classmethod
+    def _blank_is_unset(cls, value: Any) -> Any:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    def target(self) -> NotionTarget:
+        if self.env is None:
+            raise ConfigurationError("NOTION_ENV must be 'dev' or 'prod'")
+        token: SecretStr | None = getattr(self, f"{self.env}_token")
+        database_id: str | None = getattr(self, f"{self.env}_database_id")
+        prefix = f"NOTION_{self.env.upper()}"
+        if token is None or not token.get_secret_value().strip():
+            raise ConfigurationError(f"{prefix}_TOKEN is not set")
+        if database_id is None:
+            raise ConfigurationError(f"{prefix}_DATABASE_ID is not set")
+        if not _NOTION_ID.fullmatch(database_id.strip().lower()):
+            raise ConfigurationError(f"{prefix}_DATABASE_ID is not a Notion ID")
+        return NotionTarget(self.env, token, database_id.strip().lower())

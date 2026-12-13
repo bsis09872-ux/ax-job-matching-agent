@@ -80,3 +80,26 @@ class SalaryReference(Protocol):
     """
 
     async def salary_band(self, years: float, base_pay: int) -> SalaryCheck: ...
+
+
+@dataclass(frozen=True)
+class NotionStatus:
+    """Which integration answered and whether it can open the target database."""
+
+    integration: str
+    target_accessible: bool
+
+
+class NotionWorkspace(Protocol):
+    """Read-only view of the Notion card database (WBS 4.4).
+
+    The environment (dev or prod) is chosen when the adapter is built; callers
+    never see tokens or database IDs. Card writing is a separate port, added
+    after the card schema is agreed.
+    """
+
+    async def check_connection(self) -> NotionStatus: ...
+
+    async def describe_target(self) -> dict[str, str]:
+        """Property name -> Notion property type of the target data source."""
+        ...

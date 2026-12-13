@@ -5,13 +5,19 @@ from typing import TYPE_CHECKING
 
 from job_matching.application.ports import (
     EvidenceExplorer,
+    NotionWorkspace,
     PolicyProvider,
     PromptProvider,
     SalaryReference,
 )
 from job_matching.infrastructure.deep_agents.null_explorer import NullEvidenceExplorer
 from job_matching.infrastructure.private.policy_loader import FilePolicyProvider
-from job_matching.shared.config import SalaryMCPSettings, Settings
+from job_matching.shared.config import (
+    NotionMCPSettings,
+    NotionSettings,
+    SalaryMCPSettings,
+    Settings,
+)
 from job_matching.shared.errors import ConfigurationError
 
 if TYPE_CHECKING:
@@ -76,4 +82,35 @@ def build_salary_mcp_app(settings: Settings, salary: SalaryMCPSettings) -> "ASGI
         token=token,
         host=salary.host,
         allowed_hosts=salary.host_allowlist(),
+    )
+
+
+def build_notion_workspace(notion_mcp: NotionMCPSettings) -> NotionWorkspace:
+    from job_matching.infrastructure.notion.client import NotionMCPClient
+
+    return NotionMCPClient(notion_mcp.require_url(), notion_mcp.require_token())
+
+
+def build_notion_mcp_app(
+    notion: NotionSettings, notion_mcp: NotionMCPSettings
+) -> "ASGIApp":
+    """Build the authenticated Notion MCP app for the environment NOTION_ENV picks.
+
+    Only the chosen integration token reaches the server; the other is never read.
+    Building makes no Notion request.
+    """
+    from job_matching.infrastructure.mcp.server import http_app
+    from job_matching.infrastructure.notion.server import create_server
+
+    token = notion_mcp.require_token()
+    target = notion.target()
+    if token == target.token.get_secret_value():
+        raise ConfigurationError(
+            "NOTION_MCP_AUTH_TOKEN must differ from the Notion integration token"
+        )
+    return http_app(
+        create_server(target.token.get_secret_value(), target.database_id),
+        token=token,
+        host=notion_mcp.host,
+        allowed_hosts=notion_mcp.host_allowlist(),
     )
