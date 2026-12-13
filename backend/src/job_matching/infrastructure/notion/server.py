@@ -1,9 +1,12 @@
-"""Notion MCP server: read-only connection and schema checks.
+"""Notion MCP server: connection and schema checks, and card writes when enabled.
 
 The server is the only process that holds the Notion integration token; MCP
-clients see neither the token nor the database ID. Tools never create, change
-or delete Notion content. Responses carry the integration name, an access flag
-and property names/types only, never page content.
+clients see neither the token nor the database ID. By default every tool is
+read-only. Card write tools (find/create/update/set selection) are registered
+only with ``card_writes=True``; wiring does not enable them before the card
+schema is approved. Write inputs are re-checked by CardWriter (automatic
+properties only, HR values never written). Responses carry IDs, URLs, names,
+types and schema differences only, never page content.
 """
 
 from collections.abc import Awaitable, Callable
@@ -15,14 +18,27 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel
 
-from job_matching.infrastructure.notion.rest import NotionAPIError, NotionRestClient
+from job_matching.infrastructure.mcp.errors import BoundaryError
+from job_matching.infrastructure.notion.card_writer import CardWriter, check_schema
+from job_matching.infrastructure.notion.rest import (
+    NotionAPIError,
+    NotionRestClient,
+    NotionWriteClient,
+)
 
 SERVER_NAME = "job-matching-notion"
 CHECK_CONNECTION = "check_connection"
 DESCRIBE_TARGET = "describe_target"
+CHECK_CARD_SCHEMA = "check_card_schema"
+FIND_CARD = "find_card"
+CREATE_CARD = "create_card"
+UPDATE_CARD = "update_card"
+SET_CARD_SELECTION = "set_card_selection"
+CARD_WRITE_TOOLS = frozenset({FIND_CARD, CREATE_CARD, UPDATE_CARD, SET_CARD_SELECTION})
 NO_ACCESS = frozenset({403, 404})
 
 READ_ONLY = ToolAnnotations(readOnlyHint=True, idempotentHint=True, openWorldHint=True)
+WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True)
 
 
 class ConnectionResult(BaseModel):
@@ -32,6 +48,20 @@ class ConnectionResult(BaseModel):
 
 class TargetSchema(BaseModel):
     properties: dict[str, str]
+
+
+class CardSchemaCheck(BaseModel):
+    ok: bool
+    appliable: bool
+    missing: list[str]
+    wrong_type: dict[str, dict[str, str]]
+    missing_options: dict[str, list[str]]
+
+
+class CardPage(BaseModel):
+    found: bool = True
+    page_id: str = ""
+    url: str = ""
 
 
 def _tool_error(exc: NotionAPIError) -> ToolError:
@@ -44,10 +74,15 @@ def create_server(
     *,
     transport: httpx2.AsyncBaseTransport | None = None,
     sleep: Callable[[float], Awaitable[None]] | None = None,
+    card_writes: bool = False,
 ) -> MCPServer:
+    extra: dict[str, Any] = {} if sleep is None else {"sleep": sleep}
+
     def rest() -> NotionRestClient:
-        extra: dict[str, Any] = {} if sleep is None else {"sleep": sleep}
         return NotionRestClient(token, transport=transport, **extra)
+
+    def writer_client() -> NotionWriteClient:
+        return NotionWriteClient(token, transport=transport, **extra)
 
     server = MCPServer(
         SERVER_NAME,
@@ -108,4 +143,76 @@ def create_server(
             }
         )
 
+    @server.tool(
+        name=CHECK_CARD_SCHEMA,
+        description=(
+            "Dry-run: compare the card database schema with the card design "
+            "(16 properties). Changes nothing."
+        ),
+        annotations=READ_ONLY,
+    )
+    async def check_card_schema() -> CardSchemaCheck:
+        async with rest() as client:
+            try:
+                _, diff = await check_schema(client, database_id)
+            except NotionAPIError as exc:
+                raise _tool_error(exc) from None
+            except BoundaryError as exc:
+                raise ToolError(str(exc)) from None
+        return CardSchemaCheck(appliable=diff.appliable, **diff.summary())
+
+    if card_writes:
+        _register_card_writes(server, writer_client, database_id)
     return server
+
+
+def _register_card_writes(
+    server: MCPServer, client: Callable[[], NotionWriteClient], database_id: str
+) -> None:
+    async def run(action):
+        async with client() as c:
+            try:
+                source_id, _ = await check_schema(c, database_id)
+                return await action(CardWriter(c, source_id))
+            except NotionAPIError as exc:
+                raise _tool_error(exc) from None
+            except BoundaryError as exc:
+                raise ToolError(str(exc)) from None
+
+    @server.tool(
+        name=FIND_CARD,
+        description="Find the card page with a card key.",
+        annotations=READ_ONLY,
+    )
+    async def find_card(card_key: str) -> CardPage:
+        ref = await run(lambda w: w.find(card_key))
+        return CardPage(**ref) if ref else CardPage(found=False)
+
+    @server.tool(
+        name=CREATE_CARD,
+        description="Create a card: automatic properties, HR default, page frame and body.",
+        annotations=WRITE,
+    )
+    async def create_card(
+        properties: dict[str, Any], blocks: list[dict[str, Any]]
+    ) -> CardPage:
+        return CardPage(**await run(lambda w: w.create(properties, blocks)))
+
+    @server.tool(
+        name=UPDATE_CARD,
+        description="Rewrite a card's automatic properties and automatic body region.",
+        annotations=WRITE,
+    )
+    async def update_card(
+        page_id: str, properties: dict[str, Any], blocks: list[dict[str, Any]]
+    ) -> CardPage:
+        return CardPage(**await run(lambda w: w.update(page_id, properties, blocks)))
+
+    @server.tool(
+        name=SET_CARD_SELECTION,
+        description="Set a card's current-selection properties only.",
+        annotations=WRITE,
+    )
+    async def set_card_selection(page_id: str, properties: dict[str, Any]) -> CardPage:
+        await run(lambda w: w.set_selection(page_id, properties))
+        return CardPage(page_id=page_id)

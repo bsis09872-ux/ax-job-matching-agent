@@ -1,7 +1,11 @@
-"""Read-only Notion REST client on the data source API.
+"""Notion REST client on the data source API.
 
-Only GET requests exist here: this module cannot create, change or delete
-anything in Notion. Card writing is added after the card schema is agreed.
+NotionRestClient only reads. NotionWriteClient adds the writes the card writer
+and the schema apply step need; the MCP server builds one only when card
+writes are enabled, which wiring does not do before the card schema is approved.
+Retries: 429 is retried for every method (Notion did not process it);
+502/503/504 only for GET and DELETE, so a create or append is never repeated
+blindly — the publishing service recovers those by card key.
 Errors carry the HTTP status and Notion's error code, never the response
 message (it may quote identifiers) and never the token.
 """
@@ -75,12 +79,18 @@ class NotionRestClient:
         await self._http.aclose()
 
     async def _get(self, path: str) -> dict[str, Any]:
+        return await self._send("GET", path)
+
+    async def _send(
+        self, method: str, path: str, json: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        retry = RETRY_STATUSES if method in ("GET", "DELETE") else {429}
         for attempt in range(self._max_retries + 1):
             try:
-                response = await self._http.get(path)
+                response = await self._http.request(method, path, json=json)
             except httpx2.HTTPError:
                 raise NotionAPIError(None, "transport_error") from None
-            if response.status_code in RETRY_STATUSES and attempt < self._max_retries:
+            if response.status_code in retry and attempt < self._max_retries:
                 await self._sleep(self._retry_after(response, attempt))
                 continue
             if response.status_code != 200:
@@ -118,3 +128,55 @@ class NotionRestClient:
 
     async def retrieve_data_source(self, data_source_id: str) -> dict[str, Any]:
         return await self._get(f"/data_sources/{notion_id(data_source_id)}")
+
+
+class NotionWriteClient(NotionRestClient):
+    """Adds the writes the card writer and schema apply step need.
+
+    Kept apart so the read-only client stays read-only; only the MCP server
+    with card writes enabled builds one.
+    """
+
+    def __repr__(self) -> str:
+        return f"NotionWriteClient(version={NOTION_VERSION!r})"
+
+    async def query_data_source(
+        self, data_source_id: str, body: dict[str, Any]
+    ) -> dict[str, Any]:
+        return await self._send(
+            "POST", f"/data_sources/{notion_id(data_source_id)}/query", body
+        )
+
+    async def update_data_source(
+        self, data_source_id: str, body: dict[str, Any]
+    ) -> dict[str, Any]:
+        return await self._send(
+            "PATCH", f"/data_sources/{notion_id(data_source_id)}", body
+        )
+
+    async def create_page(self, body: dict[str, Any]) -> dict[str, Any]:
+        return await self._send("POST", "/pages", body)
+
+    async def update_page(self, page_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        return await self._send("PATCH", f"/pages/{notion_id(page_id)}", body)
+
+    async def list_children(
+        self, block_id: str, cursor: str | None = None
+    ) -> dict[str, Any]:
+        query = "?page_size=100" + (
+            f"&start_cursor={notion_id(cursor)}" if cursor else ""
+        )
+        return await self._send("GET", f"/blocks/{notion_id(block_id)}/children{query}")
+
+    async def append_children(
+        self, block_id: str, children: list[dict[str, Any]], after: str | None = None
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {"children": children}
+        if after:
+            body["after"] = notion_id(after)
+        return await self._send(
+            "PATCH", f"/blocks/{notion_id(block_id)}/children", body
+        )
+
+    async def delete_block(self, block_id: str) -> dict[str, Any]:
+        return await self._send("DELETE", f"/blocks/{notion_id(block_id)}")
