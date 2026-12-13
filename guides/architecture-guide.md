@@ -23,7 +23,7 @@ ax-job-matching-agent/
 │   │   │   ├── ports.py                         구현
 │   │   │   ├── deep_agent.py                    구현
 │   │   │   ├── contracts.py                     임시 계약 (미합의 포트 — 합의되면 ports.py로)
-│   │   │   ├── models/salary.py                 구현 (보상 조회 상태, Salary C안 — 상태 타입은 domain으로 이동 예정)
+│   │   │   ├── models/salary.py                 구현 (보상 재조회 정보 SalaryRetry — 상태는 domain의 salary_status)
 │   │   │   ├── cards/                           구현 (models.py, publishing.py, interim.py — 임시 렌더러)
 │   │   │   ├── graph/                           구현 (batch.py, applicant.py, consensus.py, state.py, runtime.py)
 │   │   │   └── use_cases/                       구현 (policies.py, batch.py)
@@ -128,12 +128,14 @@ ax-job-matching-agent/
 - `resume_batch`는 같은 thread를 입력 없이 이어 간다. 끝난 지원자·질문·카드는 다시 하지 않는다.
 - 체크포인트 직렬화는 허용 타입 목록(`application.graph.state.CHECKPOINT_TYPES`)만 되살린다(`wiring.build_checkpoint_serde`).
 
-**보상 참고 (Salary C안)**
-- 조회 실패는 제한된 재시도 뒤 `SalaryLookupState`(application)에 지원자별로 남기고 평가·합의·점수·순위·선별은 그대로 진행한다. `SystemIssue`가 아니며 `rankable`에 영향이 없다.
-- 상태: `success`(결과는 `EvaluationResult.salary`), `not_applicable`(희망 기본급을 쓸 수 없거나 연차를 모름 — 조회하지 않음), `failed`, `pending`(실행 중에만). 보상 결과를 따로 중복 저장하지 않는다.
-- `refresh_salary`는 실패한 조회만 다시 부른다. 성공하면 보상 정보만 바뀐 결과를 `results`에 추가하고(append-only, 이전 결과 보존) 카드의 자동 영역만 갱신한다. 재평가·점수·순위·선별은 다시 하지 않는다.
-- `results_version`은 보상 필드를 빼고 계산하므로 재조회로 바뀌지 않는다. 카드 `content_hash`는 바뀐다.
-- `SalaryLookupStatus`는 domain 공통 타입으로, `salary_status`는 `ApplicantState`·`EvaluationResult` 필드로 옮겨질 예정이다(설계 · 로직 담당 PR). 그 전까지 application 모델이 임시로 대신한다.
+**보상 참고 (Salary C안) — 그래프 연결**
+- 조회 결과는 domain의 `salary_status`(`SalaryStatus`)로 남는다(§3 위 원칙). 그래프의 `salary` 노드가 `ApplicantState.salary_status`를 정하고, `finalize`가 `EvaluationResult.salary_status`로 옮긴다.
+  - `not_applicable`: 희망 기본급을 쓸 수 없거나 연차를 모름. 조회하지 않는다.
+  - `failed`: 제한된 재시도 뒤 실패. `SystemIssue`가 아니고 `rankable`·점수·순위·선별에 영향이 없다.
+  - `pending`: 실행 중에만 쓴다. 조회 전에 멈춘 지원자는 `finalize` 앞에서 `not_applicable`로 닫으므로 최종 결과에 남지 않는다.
+- 재시도 횟수·오류 유형·조회 입력은 application의 `SalaryRetry`(`salary_retry`, 배치는 `salary_retries`)에 둔다. 보상 결과를 따로 중복 저장하지 않는다.
+- 평가가 끝난 뒤 `refresh_salary`가 `failed`인 지원자만 다시 조회한다(제안, 아래 협의). 저장된 결과를 고치지 않고, `salary`·`salary_status`만 다른 새 결과를 `results`에 추가한다(append-only, 마지막 결과가 최신). 이전 결과, 점수·순위·선별, 정책 버전은 그대로이고 카드 자동 영역만 갱신한다.
+- `results_version`은 보상 필드(`salary`, `salary_status`)를 빼고 계산하므로 재조회로 바뀌지 않는다. 카드 `content_hash`는 바뀐다.
 
 **카드 발행 (notion-card-design-v2 기준, 승인 전 미연결)**
 - 렌더링: `CardRenderer.render(Card) -> Markdown` (공통 렌더러는 설계 · 로직 담당). 지금은 `application/cards/interim.py`가 대신하고, wiring 한 곳에서만 바꾼다.
@@ -244,7 +246,7 @@ ax-job-matching-agent/
   - LLM 출력은 Pydantic 모델로 검증한 뒤 State에 넣는다. 검증 실패가 남으면 시스템 원인으로 기록한다.
   - 모든 등급·이의·질문은 근거 장부의 근거 ID를 가리킨다.
 - 체크포인트 직렬화 허용 타입 목록은 스키마 모듈 경로를 기준으로 등록한다. 공통 타입은 `domain.state.CHECKPOINT_TYPES`, 그래프 전용 키의 타입은 `application.graph.state.CHECKPOINT_TYPES`가 더한다.
-- 그래프만 쓰는 키(`focus`, `salary_lookup`, `salary_lookups`, `policy_versions`, `card_revision`)는 `application/graph/state.py`의 하위 State에 둔다. 공통 State는 바꾸지 않는다.
+- 그래프만 쓰는 키(`focus`, `salary_retry`, `salary_retries`, `policy_versions`, `card_revision`)는 `application/graph/state.py`의 하위 State에 둔다. 공통 State는 바꾸지 않는다.
 - 필드 정의는 코드가 기준이다. 이 문서는 필드를 옮겨 적지 않는다.
 
 ## 6. 권장 개발 영역
@@ -265,7 +267,7 @@ ax-job-matching-agent/
 - 노드별 재시도 횟수·백오프·재요청 횟수의 값(`GraphSettings`)과 사람 검토 경로를 API·카드에 보이는 방식
 - 임시 계약(`application/contracts.py`)의 최종 모양과 `ports.py` 이관
 - 포트폴리오 보충 뒤 회차가 `max_rounds`를 넘을 때의 해석, 정책 충돌·시스템 오류를 `detect(given=...)`로 넘길 앞 단계
-- 보상 재조회 결과를 `results`에 추가하는 방식과 `results_version`·카드 해시 규칙(§3 제안)
+- 평가 뒤 독립 보상 재조회(`refresh_salary`) — §3 원칙의 "재시도는 지원자 그래프 안에서 끝내고, 저장된 평가 결과를 나중에 고치지 않는다"와의 관계. 제안: 저장된 결과는 고치지 않고 보상만 다른 새 결과를 추가(append-only)하며 `results_version`은 보상 필드를 뺀다
 - 순위에서 빠진 지원자(시스템 원인)의 사람 검토 경로 — 카드와 별도
 - 근거 추출 노드와 기준 연결(links) 태깅의 담당
 - 지원서 원본 위치 형식 (Drive 파일 ID 등)

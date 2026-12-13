@@ -10,33 +10,26 @@ domain Card alone: no LLM call, no inferred data. Rules kept from the design:
 - Selection state (현재 선별, 선별 버전) is not in the body: it lives in DB
   properties and changes without re-rendering (proposal, see the PR).
 - render_card(Card) is the contract, so the body shows only what the Card
-  holds: results_version is not shown (it is not on the Card), and the
-  salary status comes from ``salary_status_of`` (temporary).
+  holds: results_version is not shown (it is not on the Card); the salary
+  status is EvaluationResult.salary_status.
 - Applicant text is flattened to one line and table pipes are escaped, so it
   cannot open new Markdown blocks.
 """
 
-from job_matching.application.models.salary import (
-    SalaryLookupStatus,
-    salary_status_of,
-)
 from job_matching.domain.state import CRITERIA, Card
 
 EXPERIENCE_KINDS = ("경력", "프로젝트", "성과")  # 희망 연봉 facts stay off the card
 SALARY_TEXT = {
-    SalaryLookupStatus.SUCCESS: (
+    "success": (
         "보상 참고 조회 완료. 밴드 금액과 초과율은 카드에 싣지 않으며, "
         "희망 기본급과 세부 조건은 HR이 별도로 확인한다."
     ),
-    SalaryLookupStatus.FAILED: (
-        "보상 참고 조회 실패 — 재조회 대기. 평가·순위·선별과 무관하다."
-    ),
-    SalaryLookupStatus.NOT_APPLICABLE: (
+    "failed": ("보상 참고 조회 실패 — 재조회 대기. 평가·순위·선별과 무관하다."),
+    "not_applicable": (
         "희망 기본급 또는 경력 연차 정보가 부족해 조회하지 않았다. HR 확인이 필요하다."
     ),
-    # Status not on the result yet (before 영민's salary_status field): failed
-    # and not_applicable cannot be told apart from the Card alone.
-    None: "보상 참고 정보 없음. 희망 기본급과 세부 조건은 HR이 확인한다.",
+    # Never in a final result (the graph closes pending); kept for safety.
+    "pending": "보상 참고 조회 전.",
 }
 
 
@@ -132,7 +125,7 @@ class InterimCardRenderer:
         if not card.questions:
             out.append("- 생성된 질문 없음")
 
-        out += ["", "## 07. 보상 참고", SALARY_TEXT[salary_status_of(result)]]
+        out += ["", "## 07. 보상 참고", SALARY_TEXT[result.salary_status]]
 
         prompts = ", ".join(
             f"{k} v{v}" for k, v in sorted(result.prompt_versions.items())

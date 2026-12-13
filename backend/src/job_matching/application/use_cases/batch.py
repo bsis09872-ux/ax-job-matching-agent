@@ -27,13 +27,15 @@ from job_matching.application.graph.batch import (
     selected_ids,
 )
 from job_matching.application.graph.runtime import Retry, RetryExhausted, call
-from job_matching.application.models.salary import (
-    SalaryLookupState,
-    SalaryLookupStatus,
-)
+from job_matching.application.models.salary import SalaryRetry
 from job_matching.application.ports import SalaryReference
 from job_matching.application.use_cases.policies import PolicyBundle
-from job_matching.domain.state import Application, EvaluationResult, SystemIssue
+from job_matching.domain.state import (
+    Application,
+    EvaluationResult,
+    SalaryStatus,
+    SystemIssue,
+)
 from job_matching.shared.errors import JobMatchingError
 
 _ID = re.compile(r"[A-Za-z0-9._-]+")
@@ -134,13 +136,15 @@ async def refresh_salary(
     renderer: CardRenderer,
     retry: Retry,
     sleep=asyncio.sleep,
-) -> dict[str, SalaryLookupState]:
+) -> dict[str, SalaryStatus]:
     """Retry failed salary lookups only (Salary C안).
 
-    A success updates EvaluationResult.salary and the lookup state, then the
-    automatic part of that applicant's card. Nothing is re-evaluated,
-    re-scored, re-ranked or re-selected, and HR entries on cards are kept.
-    Returns the lookups that were retried, with their new state.
+    The stored results are append-only: a success adds a new entry for that
+    applicant equal to the latest one except ``salary`` and ``salary_status``
+    (validated by the domain model), then updates the automatic part of the
+    applicant's card. Earlier entries, scores, ranking, selection,
+    results_version and policy versions stay as they are, and HR entries on
+    cards are kept. Returns the new status of each retried applicant.
     """
     config = _config(batch_thread_id(bundle.posting.id, batch_id), None)
     snapshot = await _existing(graph, config, bundle)
@@ -148,39 +152,44 @@ async def refresh_salary(
         raise BatchError("The batch is still running; resume it first")
     state = snapshot.values
     results = {r.application_id: r for r in latest_results(state.get("results", []))}
+    retries: dict[str, SalaryRetry] = state.get("salary_retries", {})
 
-    changed: dict[str, SalaryLookupState] = {}
+    changed: dict[str, SalaryStatus] = {}
+    attempts_update: dict[str, SalaryRetry] = {}
     refreshed: list[EvaluationResult] = []
-    for app_id, lookup in sorted(state.get("salary_lookups", {}).items()):
-        if not lookup.retryable or app_id not in results:
+    for app_id, result in sorted(results.items()):
+        info = retries.get(app_id)
+        if result.salary_status != "failed" or info is None:
             continue
         try:
             check, attempts = await call(
-                retry, sleep, salary.salary_band, lookup.years, lookup.base_pay
+                retry, sleep, salary.salary_band, info.years, info.base_pay
             )
         except RetryExhausted as e:
-            changed[app_id] = lookup.model_copy(
-                update={"attempts": lookup.attempts + e.attempts, "error": e.error_type}
+            changed[app_id] = "failed"
+            attempts_update[app_id] = info.model_copy(
+                update={"attempts": info.attempts + e.attempts, "error": e.error_type}
             )
             continue
-        changed[app_id] = lookup.model_copy(
-            update={
-                "status": SalaryLookupStatus.SUCCESS,
-                "attempts": lookup.attempts + attempts,
-                "error": None,
-            }
+        changed[app_id] = "success"
+        attempts_update[app_id] = info.model_copy(
+            update={"attempts": info.attempts + attempts, "error": None}
         )
-        refreshed.append(results[app_id].model_copy(update={"salary": check}))
+        refreshed.append(
+            EvaluationResult.model_validate(
+                result.model_dump()
+                | {"salary": check.model_dump(), "salary_status": "success"}
+            )
+        )
 
     if not changed:
         return changed
-    update: dict[str, Any] = {"salary_lookups": changed}
+    update: dict[str, Any] = {"salary_retries": attempts_update}
     if refreshed:
         revision = state.get("card_revision", 0) + 1
         merged = {
             **state,
             "results": [*state["results"], *refreshed],
-            "salary_lookups": {**state.get("salary_lookups", {}), **changed},
         }
         selected = set(selected_ids(state.get("selections", [])))
         cards: dict[str, str] = {}

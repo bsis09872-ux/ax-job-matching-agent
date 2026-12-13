@@ -132,8 +132,8 @@ def build_batch_graph(
         out = await applicant_graph.ainvoke(payload, config)
         app_id = payload["application"].id
         update: dict = {"results": [out["result"]]}
-        if lookup := out.get("salary_lookup"):
-            update["salary_lookups"] = {app_id: lookup}
+        if retry := out.get("salary_retry"):
+            update["salary_retries"] = {app_id: retry}
         return update
 
     def rank(state: BatchGraphState) -> dict:

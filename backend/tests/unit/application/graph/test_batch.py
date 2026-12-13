@@ -78,7 +78,7 @@ async def test_batch_ranks_selects_and_publishes_the_selected():
     assert page["selected"] is True and page["key"] == "b1:A"
     assert "## 07. 보상 참고" in page["markdown"] and "5000" not in page["markdown"]
     assert card.selection_version == f"fixture-0@{out['results_version']}"
-    statuses = {k: v.status for k, v in out["salary_lookups"].items()}
+    statuses = {r.application_id: r.salary_status for r in out["results"]}
     assert statuses == {
         "A": "success",
         "B": "success",
@@ -165,13 +165,14 @@ async def test_salary_refresh_updates_only_the_reference_and_cards():
     w = batch_world()
     w.salary.fail = -1
     graph, _, out = await start(w)
-    assert {k: v.status for k, v in out["salary_lookups"].items()} == {
+    assert {r.application_id: r.salary_status for r in out["results"]} == {
         "A": "failed",
         "B": "failed",
         "C": "not_applicable",
         "D": "failed",
     }
     assert all(r.rankable for r in out["results"] if r.application_id != "C")
+    assert not out.get("system_issues")  # a salary failure is not a SystemIssue
     w.gateway.by_app("A")["hr_decision"] = "면접 진행"  # HR works on the card
     old_hash = w.gateway.by_app("A")["hash"]
     before = {k: out[k] for k in ("ranking", "selections", "results_version")}
@@ -180,7 +181,7 @@ async def test_salary_refresh_updates_only_the_reference_and_cards():
     w.salary.fail = 0
     retry = Retry(attempts=1)
     changed = await refresh(graph, w, retry)
-    assert {k: v.status for k, v in changed.items()} == {i: "success" for i in "ABD"}
+    assert changed == {i: "success" for i in "ABD"}
 
     after = (
         await graph.aget_state(
@@ -192,9 +193,17 @@ async def test_salary_refresh_updates_only_the_reference_and_cards():
     assert len(after["results"]) == 4 + 3  # append-only: a new entry per refresh
     latest = {r.application_id: r for r in after["results"]}
     assert all(latest[i].salary.level == "L3" for i in "ABD")
+    assert all(latest[i].salary_status == "success" for i in "ABD")
     first = {r.application_id: r for r in reversed(after["results"])}
     assert first["A"].salary is None  # the original result entry is kept
-    assert latest["A"].score == first["A"].score
+    assert first["A"].salary_status == "failed"
+    for i in "ABD":
+        assert latest[i].model_dump(exclude={"salary", "salary_status"}) == first[
+            i
+        ].model_dump(exclude={"salary", "salary_status"})  # only salary changed
+    assert latest["C"] == first["C"]  # not_applicable is not retried
+    assert after["policy_versions"] == out["policy_versions"]
+    assert not after.get("system_issues")
     assert (
         results_version([latest[i] for i in sorted(latest)])
         == before["results_version"]
@@ -218,8 +227,14 @@ async def test_salary_refresh_that_fails_again_keeps_the_failure():
     w.salary.fail = -1
     graph, _, _ = await start(w)
     changed = await refresh(graph, w, Retry(attempts=1))
-    assert {v.status for v in changed.values()} == {"failed"}
-    assert changed["A"].attempts == 3  # 2 in the graph + 1 now
+    assert set(changed.values()) == {"failed"}
+    state = (
+        await graph.aget_state(
+            {"configurable": {"thread_id": "batch:fixture-posting:b1"}}
+        )
+    ).values
+    assert state["salary_retries"]["A"].attempts == 3  # 2 in the graph + 1 now
+    assert len(state["results"]) == 4  # no new result entry on failure
 
 
 # A queued sibling task is dropped when the crash aborts the step (LangGraph internals).
@@ -260,7 +275,11 @@ async def test_checkpoints_hold_no_unmasked_text_and_restore_only_known_types():
             )
         ).values
     assert restored["results_version"] == out["results_version"]
-    assert restored["salary_lookups"]["A"].status == "success"
+    assert restored["salary_retries"]["A"].attempts == 1
+    assert {r.salary_status for r in restored["results"]} == {
+        "success",
+        "not_applicable",
+    }
 
 
 async def test_results_version_changes_with_the_results():

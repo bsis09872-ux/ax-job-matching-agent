@@ -256,3 +256,25 @@ async def test_applicant_text_cannot_open_markdown_blocks():
     )
     body = RENDERER.render(sneaky)
     assert "\n## 가짜" not in body
+
+
+async def test_card_shows_each_final_salary_status_without_amounts():
+    from job_matching.domain.state import EvaluationResult
+
+    w, out = await finished_batch(apps="A")
+    card = w.gateway.by_app("A")["card"]
+    texts, hashes = {}, set()
+    for status in ("success", "failed", "not_applicable"):
+        data = card.result.model_dump()
+        if status != "success":
+            data |= {"salary": None, "salary_status": status}
+        variant = card.model_copy(
+            update={"result": EvaluationResult.model_validate(data)}
+        )
+        body = RENDERER.render(variant)
+        texts[status] = body.split("## 07. 보상 참고\n")[1].split("\n")[0]
+        hashes.add(content_hash(variant, body, RENDERER.version))
+    assert texts["success"].startswith("보상 참고 조회 완료")
+    assert texts["failed"].startswith("보상 참고 조회 실패")
+    assert texts["not_applicable"].startswith("희망 기본급 또는 경력 연차")
+    assert len(hashes) == 3  # a status change is a card change

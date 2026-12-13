@@ -164,7 +164,8 @@ async def test_unreadable_resume_is_a_parsing_issue():
     w = world_with(*s.STRONG)
     w.documents.fail["A-resume"] = -1
     out = await run(w)
-    assert out["salary_lookup"].status == "not_applicable"  # pending never ends a run
+    assert out["result"].salary_status == "not_applicable"  # pending never ends a run
+    assert "salary_retry" not in out
     (issue,) = out["result"].issues
     assert (issue.stage, issue.retries) == ("파싱", 1)
     assert "OSError" in issue.detail
@@ -206,6 +207,25 @@ async def test_unmasked_text_never_reaches_state():
     assert s.PHONE not in repr(out)
 
 
+async def test_years_unknown_is_not_applicable():
+    w = world_with(*(line for line in s.STRONG if not line.startswith("연차")))
+    out = await run(w)
+    assert out["result"].salary_status == "not_applicable" and w.salary.calls == 0
+
+
+async def test_no_final_result_keeps_pending():
+    for broken in ("resume", "extract", "evaluate"):
+        w = world_with(*s.STRONG)
+        if broken == "resume":
+            w.documents.fail["A-resume"] = -1
+        elif broken == "extract":
+            w.extractor.always_bad = True
+        else:
+            w.tech.fail = -1
+        out = await run(w)
+        assert out["result"].issues and out["result"].salary_status != "pending"
+
+
 async def test_missing_track_weights_is_a_policy_issue():
     w = world_with(*s.STRONG)
     out = await run(w, s.application("A", track="신입"))
@@ -219,14 +239,15 @@ async def test_missing_track_weights_is_a_policy_issue():
 async def test_salary_found():
     w = world_with(*s.STRONG)
     out = await run(w)
-    assert out["salary_lookup"].status == "success"
+    assert out["salary_status"] == out["result"].salary_status == "success"
     assert out["result"].salary.level == "L3"
+    assert out["salary_retry"].attempts == 1
 
 
 async def test_salary_not_attempted_without_a_usable_base_pay():
     w = world_with(*(line for line in s.STRONG if not line.startswith("희망")))
     out = await run(w)
-    assert out["salary_lookup"].status == "not_applicable"
+    assert out["result"].salary_status == "not_applicable"
     assert w.salary.calls == 0
     assert out["result"].salary is None
     assert out["result"].rankable
@@ -237,13 +258,11 @@ async def test_salary_failure_is_recorded_and_evaluation_goes_on():
     w = world_with(*s.STRONG)
     w.salary.fail = -1
     out = await run(w)
-    lookup = out["salary_lookup"]
-    assert (lookup.status, lookup.attempts, lookup.error) == (
-        "failed",
-        2,
-        "ConnectionError",
-    )
-    assert (lookup.years, lookup.base_pay) == (5.0, 6000)  # kept for a later retry
+    assert out["result"].salary_status == "failed"
+    info = out["salary_retry"]
+    assert (info.attempts, info.error) == (2, "ConnectionError")
+    assert (info.years, info.base_pay) == (5.0, 6000)  # kept for a later retry
+    assert out["result"].rankable
     assert out["result"].salary is None
     assert out["result"].issues == []  # not a system issue of the evaluation
     assert out["result"].score == ok["result"].score
@@ -253,7 +272,7 @@ async def test_salary_retry_within_the_limit_succeeds():
     w = world_with(*s.STRONG)
     w.salary.fail = 1
     out = await run(w)
-    assert (out["salary_lookup"].status, out["salary_lookup"].attempts) == (
+    assert (out["result"].salary_status, out["salary_retry"].attempts) == (
         "success",
         2,
     )

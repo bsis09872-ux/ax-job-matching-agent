@@ -13,7 +13,8 @@ Rules carried from the design:
 - System causes become SystemIssue (stage 파싱 / 근거 장부 / 평가 출력 / 정책) and
   the result leaves ranking; they are never turned into Unknown or zero.
 - The salary reference degrades gracefully: a failure is recorded in
-  ``salary_lookup`` and evaluation, scoring, ranking and selection go on.
+  ``salary_status`` (domain) with retry information in ``salary_retry``, and
+  evaluation, scoring, ranking and selection go on. It is never a SystemIssue.
 - A portfolio supplement runs only for Unknown criteria, only if a portfolio was
   submitted, at most EvaluationPolicy.max_supplements times. It re-enters
   consensus for the Unknown criteria only and the round count continues.
@@ -33,10 +34,7 @@ from job_matching.application.graph.runtime import (
     safe_errors,
 )
 from job_matching.application.graph.state import ApplicantGraphState
-from job_matching.application.models.salary import (
-    SalaryLookupState,
-    SalaryLookupStatus,
-)
+from job_matching.application.models.salary import SalaryRetry
 from job_matching.domain.eval_weights import finalize as score_and_store
 from job_matching.domain.state import (
     DocKind,
@@ -118,7 +116,7 @@ def build_applicant_graph(
             "consensus_round": 1,
             "model_name": settings.model_name,
             "prompt_versions": {},
-            "salary_lookup": SalaryLookupState(),
+            "salary_status": "pending",
         }
         try:
             resume = await masked_document(app.resume_ref, "이력서")
@@ -159,12 +157,8 @@ def build_applicant_graph(
     async def salary(state: ApplicantGraphState) -> dict:
         pay, years = state.get("desired_pay"), state.get("years_of_exp")
         if pay is None or not pay.usable or years is None:
-            return {
-                "salary": None,
-                "salary_lookup": SalaryLookupState(
-                    status=SalaryLookupStatus.NOT_APPLICABLE
-                ),
-            }
+            # Unusable base pay or unknown years: not attempted.
+            return {"salary": None, "salary_status": "not_applicable"}
         lookup = {"years": years, "base_pay": pay.amount}
         try:
             check, attempts = await call(
@@ -177,18 +171,15 @@ def build_applicant_graph(
         except RetryExhausted as e:
             return {
                 "salary": None,
-                "salary_lookup": SalaryLookupState(
-                    status=SalaryLookupStatus.FAILED,
-                    attempts=e.attempts,
-                    error=e.error_type,
-                    **lookup,
+                "salary_status": "failed",
+                "salary_retry": SalaryRetry(
+                    attempts=e.attempts, error=e.error_type, **lookup
                 ),
             }
         return {
             "salary": check,
-            "salary_lookup": SalaryLookupState(
-                status=SalaryLookupStatus.SUCCESS, attempts=attempts, **lookup
-            ),
+            "salary_status": "success",
+            "salary_retry": SalaryRetry(attempts=attempts, **lookup),
         }
 
     async def run_consensus(state: ApplicantGraphState, config) -> dict:
@@ -254,15 +245,15 @@ def build_applicant_graph(
         """Close the salary lookup, then the domain's scoring node.
 
         ``pending`` lives only during a run: an applicant that stopped before
-        the lookup (unknown years, no usable pay) ends as not_applicable.
-        TODO(영민 salary_status): also set ApplicantState.salary_status here.
+        the lookup (its years or pay were never read) ends as not_applicable,
+        so no final result carries pending.
         """
-        lookup = state.get("salary_lookup") or SalaryLookupState()
-        if lookup.status is SalaryLookupStatus.PENDING:
-            lookup = lookup.model_copy(
-                update={"status": SalaryLookupStatus.NOT_APPLICABLE}
-            )
-        return score_and_store(state) | {"salary_lookup": lookup}
+        status = state.get("salary_status", "pending")
+        if status == "pending":
+            status = "not_applicable"
+        return score_and_store({**state, "salary_status": status}) | {
+            "salary_status": status
+        }
 
     def after(step: str):
         def route(state: ApplicantGraphState) -> str:
