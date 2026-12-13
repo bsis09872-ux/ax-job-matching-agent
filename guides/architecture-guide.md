@@ -55,7 +55,7 @@ ax-job-matching-agent/
 
 | 계층 | 책임 | 의존 가능 |
 |---|---|---|
-| domain | 공유 상태 스키마, 근거·평가·합의 결과 모델, 점수·불확실성 계산, 순위, 선별 — 순수 모델과 함수 | 표준 라이브러리, pydantic |
+| domain | 공유 상태 스키마, 근거 장부·평가 출력·평가 결과 모델, 합의 규칙(출력 검증·이견 판별·집계), 점수와 가능 점수 범위(불확실성) 계산, 순위, 선별, 보상 참고 밴드 — 순수 모델과 함수 | 표준 라이브러리, pydantic |
 | application | 포트(Protocol), Deep Agent 계약, LangGraph 그래프·노드·라우팅·서브그래프, 유스케이스 | domain, langgraph, langchain-core |
 | infrastructure | Drive API·MCP, Notion MCP, 보상 참고 MCP, 문서 파서, LLM 클라이언트, Deep Agents SDK, PostgreSQL checkpointer, Langfuse, 정책 로더 | domain, application.ports, 외부 SDK |
 | presentation | FastAPI REST, Jinja2 화면, 요청·응답 스키마. REST와 화면은 같은 유스케이스를 쓴다 | application, domain |
@@ -69,20 +69,27 @@ ax-job-matching-agent/
 
 ```text
 배치 그래프
-  접수 → 지원자마다 Send → 지원자 서브그래프 결과 수집 → 순위 → 선별 → 예상 질문 → 카드 발행 → 사람 검토
+  접수 → 지원자마다 Send → 지원자 서브그래프 결과 수집 → 순위 → 선별 → 예상 질문 → 카드 발행 → 인사팀 전달
 
 지원자 서브그래프
   수집 → 파싱 → 개인정보 마스킹 → 근거 추출 → 근거 장부 검증
   → 합의 서브그래프
        독립 평가(병렬) → 출력 검증 → 이견 판별 → 유형별 경로
-         · 이견 없음 → 집계
-         · 사실/해석 충돌 → 재검증·쟁점 정리 → (필요 시) Deep Agent → 반환 근거 검증 → 소유자 재평가
-         · 정보 부족 → Unknown 유지
-         · 정책 충돌·시스템 오류 → 사람 확인·재처리
-  → (Unknown ∧ 포트폴리오 제출 ∧ 보충 전) 포트폴리오 보충 → 해당 기준만 합의 재진입
-  → 점수·불확실성 → 평가 결과
+         · 이견 없음 · 평가 축이 달라 생긴 차이 → 집계
+         · 사실 충돌 → 원문 재검증 → 소유자 재평가
+         · 해석 충돌 → 쟁점 정리 → 소유자 재평가
+             (복잡한 근거 충돌만) Deep Agent → 반환 근거 검증 → 소유자 재평가
+         · 정보 부족 → Unknown 유지 · 보충
+         · 정책 충돌 → 사람 확인 · 동일 배치 재적용
+         · 시스템 오류 → 재처리
+         · 회차 한도까지 풀리지 않은 기준 → 등급을 비우고 "검토 필요"
+  → (Unknown ∧ 포트폴리오 제출 ∧ 보충 한도 안) 포트폴리오 보충 → 해당 기준만 합의 재진입
+  → 점수·가능 범위 → 평가 결과
 ```
 
+- 서비스는 합격·불합격을 정하지 않는다. 평가 결과에 판정 필드가 없고, 선별은 설정된 상위 지원자를 근거와 함께 넘기는 일이다. 절대 점수 기준(합격선)은 두지 않는다.
+- 기준마다 소유자(평가자)가 하나다. 소유자만 등급을 매기고, 다른 평가자는 근거를 단 이의(Challenge)만 낸다. 소유권은 정책 데이터가 정한다. 이견 유형과 경로의 짝은 `domain.state.ROUTES`가 기준이다.
+- Unknown은 지원자 쪽 원인(서류에 그 내용이 없음)에만 쓴다. 시스템 원인(파싱·근거 장부·평가 출력·정책·발행)은 Unknown이나 0점으로 바꾸지 않고 `SystemIssue`로 남긴다. 시스템 원인이 남은 결과는 순위에서 빠져 사람 검토로 간다(`EvaluationResult.rankable`).
 - LangGraph가 메인 오케스트레이터다. Deep Agent는 합의 서브그래프 안에서만, 근거 탐색이 필요하다고 판단된 경우에만 호출한다.
 - 포트폴리오 보충과 Deep Agent 호출은 별개다. 보충은 Unknown이 트리거이고 합의 밖의 외부 루프다.
 - 구체적인 호출 조건, 횟수, 예산 값은 정책으로 정한다. 아직 확정되지 않았다(§7).
@@ -117,20 +124,22 @@ ax-job-matching-agent/
 
 **정책 (Public/Private)**
 - 정책의 **모양**은 공개 domain 모델이 정의하고 `model_validate`로 검증한다. **값**만 비공개다.
-- `PolicyDocument`는 이름, 원본 데이터, 내용 해시(version)를 가진다. version은 재현 기록에 남긴다.
+- `PolicyDocument`는 이름, 원본 데이터, 내용 해시(version)를 가진다. 정책 파일 안에도 사람이 올리는 `version`이 있다. 평가 결과의 `policy_version`에 둘 가운데 무엇을 남길지는 정해지지 않았다(§7).
 - `JOB_MATCHING_POLICY_DIR`가 비었거나, 폴더가 없거나 비어 있으면(submodule 미초기화) `PrivateResourceUnavailable`이 난다. 기본값 대체는 없다.
 - `JOB_MATCHING_POLICY_DIR`의 상대경로는 실행 위치가 아니라 저장소 루트 기준이다(`wiring.resolve_from_root`). 로컬 값은 `internal/policy`다.
 - `application/use_cases/policies.load_policy(provider, name, model)`가 문서를 모델로 검증하고 내용 해시를 함께 돌려준다. 불일치 오류에는 필드 위치와 오류 유형만 담는다. pydantic 원래 메시지는 입력값을 그대로 옮기므로 버린다. 파일 읽기·파싱·해시는 Provider가 맡는다.
 - 정책 파일의 이름과 위치는 설계·로직 담당이 Private Docs에서 정한다. 파일 하나가 domain 모델 하나에 대응하고(감싸는 키 없음), 정책 모델에는 기본값이 없다. 빠진 키는 읽는 순간 오류다.
 
-  | 정책 이름 | 검증하는 모델 |
-  |---|---|
-  | `fde-posting` | `domain.state.Posting` |
-  | `fde-evaluation-policy` | `domain.state.EvaluationPolicy` |
-  | `fde-selection-policy` | `domain.state.SelectionPolicy` |
-  | `salary-band` | `domain.salary_band.SalaryBandPolicy` |
+  | 정책 이름 | 검증하는 모델 | 담는 것 (값은 Private) |
+  |---|---|---|
+  | `fde-posting` | `domain.state.Posting` | 공고 요건(하는 일·자격요건·우대사항), 필수·선택 서류 |
+  | `fde-evaluation-policy` | `domain.state.EvaluationPolicy` | 트랙별 기준 가중치, 기준 소유권, 평가 회차 한도, 포트폴리오 보충 한도, 글자 추출 실패 기준, 정책·루브릭 버전 |
+  | `fde-selection-policy` | `domain.state.SelectionPolicy` | 선별 모드와 그 설정값, 순위 범위, 인원 올림 방식 |
+  | `salary-band` | `domain.salary_band.SalaryBandPolicy` | 레벨별 시작 연차와 기본급 하한·상한, 입력 상한 |
 
   이 짝은 `backend/tests/unit/test_policy_contract.py`가 가짜 값 fixture로 검사한다.
+- 정책에 가중치가 없는 트랙의 지원자는 점수 단계에서 시스템 원인(정책)으로 멈춘다. 다른 트랙의 가중치로 대신 계산하지 않는다.
+- 같은 배치의 모든 지원자는 같은 정책 버전으로 평가한다.
 
 **자체 MCP 서버 (Salary · Notion)**
 - Python MCP SDK(`MCPServer`)로 만든 Streamable HTTP 서버다. 실행: `uv run python -m job_matching.mcp_servers salary|notion`.
@@ -155,8 +164,22 @@ ax-job-matching-agent/
 
 - 공유 상태 스키마는 `domain/state.py`에 있다 (구현). 두 사람의 경계 파일이다.
 - 지원자 한 명을 평가하는 State(`ApplicantState`)와, 공고 하나의 지원서 묶음을 다루는 배치 State(`BatchState`)로 나뉜다. 지원자 그래프는 평가 결과를 남기고 끝나고, 순위·선별·질문·카드는 배치 그래프가 맡는다.
-- 정책 값(가중치, 소유권, 횟수 한도, 임계값, 선별 설정, 밴드)은 코드 상수가 아니라 정책 데이터에 있다. domain 함수는 정책을 인자로 받는다.
+- 정책 값(트랙별 가중치, 기준 소유권, 회차·보충 한도, 글자 추출 실패 기준, 선별 설정, 보상 밴드)은 코드 상수가 아니라 정책 데이터에 있다. domain 함수는 정책을 인자로 받는다.
 - 점수·합의 규칙·순위·선별·보상 밴드 계산은 domain의 순수 함수로 구현되어 있다. 보상 밴드는 Salary MCP가 도구로 감싼다(구현). 나머지 함수를 노드로 감싸 잇는 그래프는 예정이다.
+
+  | 단계 | domain 함수 | 하는 일 |
+  |---|---|---|
+  | 근거 장부 | `state.Ledger`, `state.add_facts()` | 만들어지는 순간 검사한다 — 마스킹 여부, 글자 추출 실패, 인용이 원문에 있는지, 사실 ID 중복 |
+  | 출력 검증 | `state.output_issues()` | 평가자 출력의 위반(소유권, 장부에 없는 근거 ID, 사실 연결 누락)을 목록으로 낸다 |
+  | 이견 판별 | `consensus.detect()` | 두 평가자의 출력에서 이번 회차의 이견을 기준별로 낸다 |
+  | 재평가 대상 | `consensus.to_reevaluate()` | 소유자가 다시 평가할 이견을 고른다. 비어 있으면 조정을 끝내고 집계한다 |
+  | 집계 | `consensus.aggregate()` | 기준마다 결과 하나(`CriterionResult`)를 낸다 |
+  | 점수 | `eval_weights.finalize()` | 기준별 결과로 점수를 내고 평가 결과(`EvaluationResult`)를 조립한다 |
+  | 순위 | `ranking.rank_batch()` | 순위 범위마다 대표 점수 순으로 줄 세운다. 같은 점수는 같은 순위다 |
+  | 선별 | `selection.select_batch()` | 순위 범위마다 선별 결과와 감사 기록을 낸다. 경계 동점자는 모두 넣는다 |
+  | 보상 참고 | `salary_band.salary_band()` | 연차와 희망 기본급으로 밴드와 넘은 폭을 낸다. 점수·순위·선별에 쓰지 않는다 |
+
+- 점수는 대표 점수 하나와 최저·최고 가능 점수, Coverage로 낸다. Unknown과 검토 필요 기준은 대표 점수에서 빼고 가능 범위의 폭으로 드러낸다. 등급을 채워 넣지 않는다.
 - 노드 계약 원칙
   - 노드는 State의 일부를 받아 바뀐 키만 돌려준다.
   - LLM 출력은 Pydantic 모델로 검증한 뒤 State에 넣는다. 검증 실패가 남으면 시스템 원인으로 기록한다.
@@ -168,13 +191,13 @@ ax-job-matching-agent/
 
 | 영역 | 설계 · 로직 담당 | 그래프 · 연동 담당 |
 |---|---|---|
-| domain | 공유 상태 스키마, 점수·합의 판별·집계·순위·선별 함수 | 리뷰 |
-| 정책 데이터 | Private Docs의 정책 파일, 루브릭, Langfuse 프롬프트 원문 | 로더, 공개 fixture |
+| domain | 공유 상태 스키마, 점수·합의 판별·집계·순위·선별·보상 밴드 함수 | 사용 (호출 모양이 바뀌면 PR 본문으로 전달받는다) |
+| 정책 데이터 | Private Docs의 정책 파일, 루브릭, Langfuse 프롬프트 원문, 정책 모델과 함께 바뀌는 공개 fixture | 로더, 정책 검증 유스케이스 |
 | application/graph | 평가 노드(판단 규칙과 프롬프트 계약) | 그래프 뼈대, 서브그래프, 라우팅, Send, 재평가 연결, 체크포인트 |
 | application | — | 포트, 유스케이스, Deep Agent 호출 노드 |
 | infrastructure | — | Drive, Notion, 보상 참고 MCP, 파서, LLM, PostgreSQL, Langfuse, Deep Agents 어댑터 |
 | presentation | 카드 내용 | FastAPI, Jinja2 화면, API 스키마 |
-| 공동 | `domain/state.py`, `application/ports.py` 변경은 양쪽 리뷰 | |
+| 공동 | `application/ports.py` 변경은 양쪽 리뷰. `domain/state.py`는 설계 · 로직 담당이 쓰고 그래프 · 연동 담당이 따른다 — 호출 모양이 바뀌면 PR 본문에 전 → 후와 영향 범위를 적는다 | |
 
 ## 7. 함께 확정해야 할 인터페이스
 
@@ -183,9 +206,13 @@ ax-job-matching-agent/
 - 근거 추출 노드와 기준 연결(links) 태깅의 담당
 - 지원서 원본 위치 형식 (Drive 파일 ID 등)
 - Deep Agent 호출 조건, 횟수, 예산, 허용 도구
-- 문서 파서 선택과 연동 방식, 추출 실패 기준
+- 문서 파서 선택과 연동 방식, 글자 추출 실패 기준의 값(평가 정책의 `min_text_chars`)
 - API 형태 (배치 실행, 재선별, 결과 조회)와 평가 결과 판 식별 방식
 - Notion 카드 속성 이름과 선택지
 - 카드 템플릿의 위치 (Notion 발행과 화면이 함께 사용)
+- LLM 호출 포트와 모델 이름의 자리 (환경변수 또는 프롬프트 config) — 평가 노드가 모델을 받는 방법
+- 루브릭 문구(등급 설명·기준 정의)의 자리와 `rubric_version`의 관계
+- 트랙 분류 기준 — 지금은 접수 때 들어온 값을 그대로 쓴다
+- 가능 점수 범위가 겹칠 때의 선별 처리, 검토 필요 기준을 범위에 넣는 방식
 
 이 항목들은 합의 전까지 코드로 확정하지 않는다.

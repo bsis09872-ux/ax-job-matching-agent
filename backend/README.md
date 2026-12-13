@@ -25,7 +25,9 @@ import 이름은 `job_matching`, 배포 이름은 `ax-job-matching-agent`다.
 - 계층 의존 방향을 지킨다. `tests/test_architecture.py`가 검사한다.
 - 노드 간 데이터 계약은 Pydantic 모델로 정의하고, LLM 출력은 검증 후 다음 단계로 넘긴다.
 - 프롬프트 원문과 버전은 Langfuse에서 관리한다. 코드에 프롬프트 문구를 두지 않는다.
-- 정책 값은 코드 상수로 두지 않고 `PolicyProvider`로 읽는다.
+- 정책 값은 코드 상수로 두지 않는다. application이 `load_policy`로 읽어 모델로 검증하고, domain 함수는 정책을 인자로 받는다. 정책 모델에는 기본값이 없다.
+- 서비스는 합격·불합격을 정하지 않는다. 판정 필드나 합격선 상수를 추가하지 않는다.
+- 시스템 원인을 Unknown이나 0점으로 바꾸지 않는다. `SystemIssue`로 남긴다.
 - 실제 지원자 개인정보와 인증 정보를 커밋하지 않는다.
 
 ## 개발 환경
@@ -60,6 +62,8 @@ uv run --locked pytest --cov=job_matching     # 커버리지
 
 - 테스트는 오프라인이다. `tests/conftest.py`가 네트워크 연결과 인증 환경변수를 막는다.
 - Private submodule 없이 모두 통과해야 한다. 정책이 필요한 테스트는 `tests/fixtures/policy/`의 가짜 값을 쓴다.
+- 공개 테스트에는 실제 정책 값과 그 값으로 계산한 숫자(기대 점수 등)를 쓰지 않는다. docstring·주석·테스트 이름도 같다. fixture의 값은 계산 규칙을 보기 위한 가짜 값이다.
+- 실제 정책 값이 맞는지는 Private Docs 쪽 검사가 본다. 공개 CI에서는 돌지 않으므로 정책 파일을 고친 사람이 Private 개발 환경에서 돌린다.
 - 실제 Google API·OAuth·Notion·LLM·Langfuse를 부르는 테스트는 일반 테스트와 분리하고, 실행 전에 승인을 받는다. Salary·Notion MCP 테스트는 ASGI transport와 가짜 Notion API로 소켓 없이 돈다.
 
 ## 실행
