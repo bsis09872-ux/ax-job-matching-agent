@@ -5,7 +5,8 @@ application/     ports, use cases, graph: no infrastructure, presentation, SDKs
 infrastructure/  adapters: may use application ports and domain, not graph or UI
 presentation/    may use application and domain, never infrastructure directly
 shared/          settings and errors only
-wiring, mcp_servers, checkpoints, drive_auth  composition roots: no layer may import them
+wiring, mcp_servers, checkpoints, drive_auth, demo  composition roots: no layer may import them
+(demo is the local synthetic batch; wiring must not import it either)
 """
 
 import ast
@@ -49,6 +50,7 @@ RULES = {
             "mcp_servers",
             "checkpoints",
             "drive_auth",
+            "demo",
         )
     ),
     # The graph receives a checkpointer from wiring; it never opens one itself.
@@ -64,6 +66,7 @@ RULES = {
             "mcp_servers",
             "checkpoints",
             "drive_auth",
+            "demo",
         )
     ),
     "infrastructure": (
@@ -75,6 +78,7 @@ RULES = {
         f"{OWN}.mcp_servers",
         f"{OWN}.checkpoints",
         f"{OWN}.drive_auth",
+        f"{OWN}.demo",
     ),
     "presentation": (
         f"{OWN}.infrastructure",
@@ -82,6 +86,7 @@ RULES = {
         f"{OWN}.mcp_servers",
         f"{OWN}.checkpoints",
         f"{OWN}.drive_auth",
+        f"{OWN}.demo",
     ),
     "shared": tuple(
         f"{OWN}.{layer}"
@@ -94,6 +99,7 @@ RULES = {
             "mcp_servers",
             "checkpoints",
             "drive_auth",
+            "demo",
         )
     ),
 }
@@ -142,6 +148,18 @@ def test_rules_detect_a_violation():
     assert all(forbidden(f"{OWN}.mcp_servers", rules) for rules in RULES.values())
     assert all(forbidden(f"{OWN}.checkpoints", rules) for rules in RULES.values())
     assert all(forbidden(f"{OWN}.drive_auth", rules) for rules in RULES.values())
+    assert all(forbidden(f"{OWN}.demo", rules) for rules in RULES.values())
     assert forbidden("psycopg_pool", RULES["application"])
     assert forbidden("langgraph.checkpoint.postgres.aio", RULES["application"])
     assert not forbidden("langgraph.checkpoint.base", RULES["application"])
+
+
+def test_production_wiring_never_uses_the_demo():
+    """The synthetic stand-ins stay out of every production path."""
+    roots = ["wiring.py", "mcp_servers.py", "checkpoints.py", "drive_auth.py"]
+    for name in roots:
+        path = PACKAGE / name
+        if path.exists():
+            assert not [
+                m for m in imported_modules(path) if forbidden(m, (f"{OWN}.demo",))
+            ], f"{name} imports the demo"
