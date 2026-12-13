@@ -1,34 +1,26 @@
 {% extends 'base.html' %}
 {% from 'ui.html' import steps %}
 {% block content %}
-{% set done=state=='done' %}
-{% set error=state=='error' %}
-{% set n=people|length %}
-{% set count=people|selectattr('rank')|list|length %}
 <div class="overview workflow">
-{% if not n %}<section class="panel center"><h2>진행 중인 배치가 없습니다</h2><p><a class="btn primary" href="/batch">배치 실행</a></p></section>
+{% if not people %}<section class="panel center">평가 묶음이 없습니다.</section>
+{% elif state=='error' %}<section class="panel"><p>연동 오류 미리보기</p><a class="btn primary" href="/systems?state=error&from=progress">연동 상태 확인</a></section>
 {% else %}
-{{ steps(3 if done else 2) }}
-<div class="split">
-<section class="panel">
-<div class="row"><h2>FDE</h2><span class="muted">B-241 · {{ track or "전체" }}</span></div>
+{{ steps(3) }}
+<div class="split"><section class="panel">
+<div class="row"><h2>FDE · {{ track or '전체' }}</h2><span class="muted">{{ report.batch_id }}</span></div>
+{% set n=people|length %}
+{% set evaluated=report.counts.evaluated if not track else none %}
 <div class="runmeter">
-<div class="gauge" style="--pct:{{ count*100/n }}%"><strong id="pct">{{ (count*100/n)|int }}%</strong></div>
-<div><h3 id="phase" role="status">{{ '평가 완료' if done else '카드 발행 보류' if error else '지원서 평가 중' }}</h3>
-<p><b id="number">{{ count }}</b> / {{ n }}명 평가 완료</p>
-<small id="remaining">남은 지원자 {{ n-count }}명</small></div></div>
-<p class="muted" id="selectionPlan"></p>
-<script>
-document.getElementById('selectionPlan').textContent='선별 목표 · '+Object.entries(targets).filter(([name])=>!chosenTrack||name===chosenTrack).map(([name,num])=>name+' '+num+'명').join(' / ');
-</script>
-<div class="row actions">
-{% if done %}<a href="/people?state=done&amp;selected=1">선별된 지원자 보기</a><a class="btn primary" href="/people?state=done">평가 결과 보기 →</a>
-{% elif error %}<span role="alert">Notion 연결을 확인하세요.</span><a class="btn primary" href="/systems?state=error&from=progress">연동 상태 확인</a>
-{% else %}<small>합성 데이터 · B-241</small><a class="btn primary" id="continue" href="/progress?run=resume">평가 계속하기</a>{% endif %}
-</div></section>
-<section class="panel"><h2>단계별 진행 현황</h2>
-{% for label in ['지원서 수집','지원서 평가','카드 발행'] %}
-<div class="service stage"><div><b>{{ label }}</b><small>{{ systems[loop.index0][0] }}</small></div>
-<strong class="badge {{ 'green' if done or loop.first else 'red' if error and loop.last }}">{{ '연결 오류' if error and loop.last else (n if loop.first else count)|string ~ ' / ' ~ n }}</strong></div>
+{% if evaluated is not none %}<div class="gauge" style="--pct:{{ evaluated*100/n }}%"><strong>{{ (evaluated*100/n)|int }}%</strong></div>{% endif %}
+<div><h3 id="phase">보고서 결과</h3><p>지원자 {{ n }}명 · 순위 산정 {{ people|selectattr('rank')|list|length }}명</p>
+<small>보고서 선별 {{ people|selectattr('status','equalto','selected')|list|length }}명 · 순위 제외 {{ people|selectattr('status','equalto','excluded')|list|length }}명</small></div></div>
+<div id="liveInfo" hidden></div>
+<div class="row actions"><a href="/people?selected=1">선별된 지원자 보기</a><a class="btn primary" href="/people">평가 결과 보기 →</a></div>
+</section>
+<section class="panel"><h2>평가 묶음</h2>
+{% for t in tracks if not track or t==track %}
+<a data-scope class="row line" href="/people?track={{ t|urlencode }}"><b>{{ t }} · {{ tracks[t] }}명</b>
+{% if t in groups %}<small>목표 {{ groups[t].target }}명 · 선별 {{ groups[t].selected }}명 · 제외 {{ groups[t].excluded }}명</small>{% endif %}</a>
 {% endfor %}</section></div>
-{% endif %}</div>{% endblock %}
+{% endif %}</div>
+{% endblock %}
