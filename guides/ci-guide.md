@@ -50,6 +50,15 @@ Private 저장소 자격증명 없이 모든 공개 테스트가 통과해야 �
 
 현재 Python 3.13을 잠정 기준으로 사용합니다.
 
+### Deep Agents extra (선택 검사)
+
+같은 workflow의 별도 job입니다. 필수 검사가 아니며 Code Quality job은 그대로입니다.
+
+- `uv sync --locked --extra deep-agents`로 선택 의존성까지 설치한 뒤 Deep Agent 테스트만 실행합니다.
+- `uv run --locked --no-sync`를 씁니다. `--no-sync` 없이 실행하면 다시 동기화하면서 extra가 빠집니다.
+- `uv.lock`은 이미 extra까지 해석되어 있어 lock을 바꾸지 않습니다. API 키를 쓰지 않고 스크립트 모델만 씁니다.
+- 안정되면 팀 합의 뒤 Required Status Checks에 추가할 수 있습니다.
+
 ## 5. 자동 실행 조건
 
 | 이벤트                  | Repository Policy | Code Quality |

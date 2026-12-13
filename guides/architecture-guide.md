@@ -337,3 +337,16 @@ ax-job-matching-agent/
 - 여러 워커 프로세스에서 같은 thread를 막는 DB 잠금(지금은 프로세스 안 `BatchBusy`만)
 
 이 항목들은 합의 전까지 코드로 확정하지 않는다.
+
+**영민 님과 협의할 항목** (코드는 기본값 없이 주입받거나 제안 상태로 둔다)
+
+- Deep Agent 호출 정책 — 호출 조건, 대상 기준, 횟수·예산·시간 제한, 실패 처리, 모델 (`application/evidence_exploration.py`는 설정 없이는 부르지 않는다)
+- 마스킹 계약 — `PIIMasker.mask(text, kind=, applicant_name=)` (제안)
+- Tracing 프롬프트 메타데이터 — 모델 호출부(`graph/judges.py`, `graph/questions.py`, `application/evidence.py`)에서 `prompt_name`·`prompt_version`을 넘길지
+- 보상 재조회 정책 — `refresh_salary`의 append-only 결과와 카드 설계 §4-2의 관계
+
+**추후 디벨롭** (이번 통합 범위 밖)
+
+- Jinja2 버전 변경 (현재 버전 유지), FastAPI 화면·API 확장, 배포
+- 다중 Worker 실행과 thread DB 잠금
+- Drive 서비스 인증 중앙화
