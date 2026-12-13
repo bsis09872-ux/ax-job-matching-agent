@@ -86,3 +86,15 @@ async def test_real_engine_reads_text_and_leaves_no_temp_files():
         paged = await parser.parse(data, kind="이력서")
     assert "<!-- page 1 -->" in paged and "<!-- page 2 -->" in paged
     assert leftovers() == before
+
+
+def test_engine_runs_on_checkpoint_event_loop():
+    """The production Windows loop must support both psycopg and the Node worker."""
+    from job_matching.shared import aio
+
+    async def parse():
+        async with make("markdown") as parser:
+            return await parser.parse(synthetic_pdf([LINES]), kind="이력서")
+
+    text = aio.run(parse())
+    assert all(_norm(line) in _norm(text) for line in LINES)
