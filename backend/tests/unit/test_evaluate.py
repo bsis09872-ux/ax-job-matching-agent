@@ -292,6 +292,35 @@ def test_missing_settings_stop_before_any_external_call(
     assert opened == [] and model.seen == []
 
 
+def test_unregistered_prompt_stops_before_any_document_is_opened(
+    edges, tmp_path, monkeypatch, capsys
+):
+    from job_matching.shared.errors import PromptUnavailable
+
+    model, parser, opened = edges
+    missing = PROMPT_ENV["JOB_MATCHING_PROMPT_EXTRACTION"]
+
+    class Unregistered(Prompts):
+        def get(self, name: str) -> Prompt:
+            if name == missing:
+                raise PromptUnavailable(f"Prompt {name!r} could not be fetched")
+            return super().get(name)
+
+    monkeypatch.setattr(wiring, "build_prompt_provider", lambda s: Unregistered())
+    argv = [
+        "run",
+        "--applications",
+        str(applications_file(tmp_path)),
+        "--cards-dir",
+        str(tmp_path / "c"),
+        *RUN,
+    ]
+    assert evaluate.main(argv, env_file=None) == 1
+    err = capsys.readouterr().err
+    assert "JOB_MATCHING_PROMPT_EXTRACTION" in err and "not available" in err
+    assert opened == [] and model.seen == []
+
+
 def test_applications_file_errors_name_fields_not_values(tmp_path):
     from job_matching.shared.errors import ConfigurationError
 

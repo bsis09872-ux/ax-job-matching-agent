@@ -181,6 +181,7 @@ async def _execute(args: argparse.Namespace) -> BatchReport | None:
     model_name = llm.require()[1]
     settings_ = graph_settings(args, model_name)
     publisher = CardPublishingService(LocalFileCardGateway(args.cards_dir))
+    tracer = wiring.build_run_tracer(settings)
     async with (
         wiring.open_evaluation_deps(
             publisher=publisher,
@@ -195,9 +196,11 @@ async def _execute(args: argparse.Namespace) -> BatchReport | None:
     ):
         graph = wiring.build_graph(deps, settings_, saver)
         if args.command == "run":
-            state = await start_batch(graph, bundle, args.batch_id, applications)
+            state = await start_batch(
+                graph, bundle, args.batch_id, applications, tracer=tracer
+            )
         else:
-            state = await resume_batch(graph, bundle, args.batch_id)
+            state = await resume_batch(graph, bundle, args.batch_id, tracer=tracer)
     return build_batch_report(state, synthetic=False)
 
 

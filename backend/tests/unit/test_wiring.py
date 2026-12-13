@@ -373,11 +373,16 @@ def test_evaluation_deps_assemble_production_fields(monkeypatch, tmp_path):
     monkeypatch.setattr(KordocParser, "aclose", aclose)
     publisher, salary = object(), object()
 
+    class Prompts:
+        def get(self, name):
+            events.append("prompt")
+            return object()
+
     async def scenario():
         async with wiring.open_evaluation_deps(
             publisher=publisher,
             salary=salary,
-            prompts=object(),
+            prompts=Prompts(),
             llm=LLMSettings(),
             names=PromptNames(),
             kordoc=kordoc_settings(tmp_path),
@@ -387,7 +392,13 @@ def test_evaluation_deps_assemble_production_fields(monkeypatch, tmp_path):
             return deps
 
     deps = asyncio.run(scenario())
-    assert events == [("drive", True), "kordoc start", "run", "kordoc close"]
+    assert events == [
+        *["prompt"] * 6,
+        ("drive", True),
+        "kordoc start",
+        "run",
+        "kordoc close",
+    ]
     assert deps.documents == "documents"
     assert isinstance(deps.parser, KordocParser)
     from job_matching.application.evidence import FactExtractor
@@ -397,3 +408,36 @@ def test_evaluation_deps_assemble_production_fields(monkeypatch, tmp_path):
     assert isinstance(deps.extractor, FactExtractor)
     assert (deps.publisher, deps.salary) == (publisher, salary)
     assert set(deps.evaluators) == {"Tech Lead", "HR Agent"}
+
+
+def test_tracing_is_off_by_default_and_builds_no_client(monkeypatch):
+    from job_matching.application.tracing import NO_TRACING
+
+    monkeypatch.delenv("JOB_MATCHING_TRACING_ENABLED", raising=False)
+    monkeypatch.setattr(
+        wiring, "_langfuse_client", lambda s: pytest.fail("client built")
+    )
+    assert wiring.build_run_tracer(Settings()) is NO_TRACING
+
+
+def test_require_prompts_names_the_variable_not_the_prompt(monkeypatch):
+    import asyncio
+
+    from job_matching.shared.config import PromptNames
+    from job_matching.shared.errors import PromptUnavailable
+
+    for field in ("extraction", "tech_lead", "hr_agent", "screening", "chair"):
+        monkeypatch.setenv(f"JOB_MATCHING_PROMPT_{field.upper()}", f"p-{field}")
+    monkeypatch.setenv("JOB_MATCHING_PROMPT_QUESTIONS", "p-questions")
+    fetched = []
+
+    class Prompts:
+        def get(self, name):
+            fetched.append(name)
+            if name == "p-extraction":
+                raise PromptUnavailable("Prompt 'p-extraction' could not be fetched")
+            return object()
+
+    with pytest.raises(PromptUnavailable, match="JOB_MATCHING_PROMPT_EXTRACTION"):
+        asyncio.run(wiring.require_prompts(PromptNames(), Prompts()))
+    assert fetched == ["p-extraction"]

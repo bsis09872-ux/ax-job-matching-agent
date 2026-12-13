@@ -33,6 +33,9 @@ class Settings(BaseSettings):
     # Deep Agent evidence exploration is optional; the main graph runs without it.
     deep_agent_enabled: bool = False
 
+    # Langfuse run tracing (metadata only, guides/langfuse-guide.md §8). Off by default.
+    tracing_enabled: bool = False
+
     # Langfuse prompt label used for managed prompts.
     prompt_label: str = "production"
 
