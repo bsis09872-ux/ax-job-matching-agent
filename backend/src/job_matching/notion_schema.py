@@ -9,9 +9,9 @@ The dry-run only reads and runs on DEV and PROD. ``--apply`` adds missing
 properties and missing select options and nothing else: it never deletes,
 renames or retypes a property or an option. A wrong type stays blocked; a type
 change (e.g. rich_text → url) is a separate migration. ``--apply`` runs on DEV;
-on PROD it is refused before any Notion client is built unless the caller
-passes ``prod_writes_enabled=True`` (nothing does yet: the command line never
-enables PROD writes). Output carries the environment name, property names,
+on PROD it is refused before any Notion client is built unless
+NOTION_PROD_WRITES_ENABLED=true (separate approval; the command line has no
+flag for it). Output carries the environment name, property names,
 types and options only, never a token, an ID or a page value.
 
 Exit codes: 0 schema matches the design · 1 error · 2 changes pending (dry-run)
@@ -141,6 +141,7 @@ def main(
     try:
         settings = NotionSettings()
         target = settings.target()
+        prod_writes_enabled = prod_writes_enabled or settings.prod_writes_enabled
         reason = args.apply and refusal(
             settings, target, prod_writes_enabled=prod_writes_enabled
         )

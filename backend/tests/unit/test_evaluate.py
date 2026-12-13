@@ -321,6 +321,28 @@ def test_unregistered_prompt_stops_before_any_document_is_opened(
     assert opened == [] and model.seen == []
 
 
+def test_notion_publisher_is_used_only_when_asked_and_needs_no_cards_folder(
+    edges, tmp_path, monkeypatch
+):
+    from job_matching.application.cards.publishing import CardPublishingService
+    from job_matching.infrastructure.cards.local_files import LocalFileCardGateway
+
+    asked = []
+
+    def notion(settings):
+        asked.append(settings)
+        return CardPublishingService(LocalFileCardGateway(tmp_path / "notion"))
+
+    monkeypatch.setattr(wiring, "build_card_publisher", notion)
+    apps = str(applications_file(tmp_path))
+    local = ["run", "--applications", apps, "--cards-dir", str(tmp_path / "c")]
+    assert evaluate.main([*local, "--batch-id", "l1", *RUN], env_file=None) == 0
+    assert asked == []  # default stays local
+    argv = ["run", "--applications", apps, "--publisher", "notion", "--batch-id", "n1"]
+    assert evaluate.main([*argv, *RUN], env_file=None) == 0
+    assert len(asked) == 1 and (tmp_path / "notion" / "cards.json").is_file()
+
+
 def test_applications_file_errors_name_fields_not_values(tmp_path):
     from job_matching.shared.errors import ConfigurationError
 

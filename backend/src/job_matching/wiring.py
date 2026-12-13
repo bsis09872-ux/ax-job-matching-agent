@@ -167,10 +167,31 @@ def build_notion_mcp_app(
             "NOTION_MCP_AUTH_TOKEN must differ from the Notion integration token"
         )
     return http_app(
-        create_server(target.token.get_secret_value(), target.database_id),
+        create_server(
+            target.token.get_secret_value(),
+            target.database_id,
+            card_writes=notion_mcp.card_writes,
+            environment=target.environment,
+            prod_writes_enabled=notion.prod_writes_enabled,
+        ),
         token=token,
         host=notion_mcp.host,
         allowed_hosts=notion_mcp.host_allowlist(),
+    )
+
+
+def build_card_publisher(notion_mcp: NotionMCPSettings) -> "CardPublisher":
+    """CardPublisher on the Notion MCP server's card tools. No request on build.
+
+    The client knows only the MCP URL and its bearer token; the Notion token,
+    database, environment, PROD lock and schema check stay in the server, which
+    registers the write tools only with NOTION_MCP_CARD_WRITES=true.
+    """
+    from job_matching.application.cards.publishing import CardPublishingService
+    from job_matching.infrastructure.notion.card_gateway import NotionMCPCardGateway
+
+    return CardPublishingService(
+        NotionMCPCardGateway(notion_mcp.require_url(), notion_mcp.require_token())
     )
 
 

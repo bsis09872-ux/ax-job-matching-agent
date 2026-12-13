@@ -105,6 +105,18 @@ class NotionMCPSettings(MCPServerSettings):
 
     model_config = SettingsConfigDict(env_prefix="NOTION_MCP_", extra="ignore")
 
+    # Card write tools on the server (NOTION_MCP_CARD_WRITES). Off by default.
+    card_writes: bool = False
+
+    @field_validator("card_writes", mode="before")
+    @classmethod
+    def _blank_is_off(cls, value: Any) -> Any:
+        return _blank_to_false(value)
+
+
+def _blank_to_false(value: Any) -> Any:
+    return False if isinstance(value, str) and not value.strip() else value
+
 
 _NOTION_ID = re.compile(r"[0-9a-f]{32}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
@@ -133,6 +145,14 @@ class NotionSettings(BaseSettings):
     dev_database_id: str | None = None
     prod_token: SecretStr | None = None
     prod_database_id: str | None = None
+    # Unlocks writes when NOTION_ENV=prod (NOTION_PROD_WRITES_ENABLED). Separate
+    # approval; DEV is unaffected.
+    prod_writes_enabled: bool = False
+
+    @field_validator("prod_writes_enabled", mode="before")
+    @classmethod
+    def _blank_is_locked(cls, value: Any) -> Any:
+        return _blank_to_false(value)
 
     @field_validator(
         "env",

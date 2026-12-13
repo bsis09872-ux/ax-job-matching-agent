@@ -441,3 +441,58 @@ def test_require_prompts_names_the_variable_not_the_prompt(monkeypatch):
     with pytest.raises(PromptUnavailable, match="JOB_MATCHING_PROMPT_EXTRACTION"):
         asyncio.run(wiring.require_prompts(PromptNames(), Prompts()))
     assert fetched == ["p-extraction"]
+
+
+@pytest.mark.parametrize("value", ["", " "])
+def test_notion_write_switches_are_off_when_blank_or_unset(monkeypatch, value):
+    monkeypatch.setenv("NOTION_MCP_CARD_WRITES", value)
+    monkeypatch.setenv("NOTION_PROD_WRITES_ENABLED", value)
+    assert NotionMCPSettings().card_writes is False
+    assert NotionSettings().prod_writes_enabled is False
+    monkeypatch.delenv("NOTION_MCP_CARD_WRITES")
+    monkeypatch.delenv("NOTION_PROD_WRITES_ENABLED")
+    assert NotionMCPSettings().card_writes is False
+    assert NotionSettings().prod_writes_enabled is False
+
+
+def test_card_publisher_is_built_without_a_request_and_needs_url_and_token():
+    from job_matching.application.cards.publishing import CardPublishingService
+
+    url = "http://127.0.0.1:8102/mcp"
+    publisher = wiring.build_card_publisher(
+        NotionMCPSettings(url=url, auth_token=NOTION_MCP_TOKEN)
+    )
+    assert isinstance(publisher, CardPublishingService)
+    assert NOTION_MCP_TOKEN not in repr(publisher)
+    with pytest.raises(ConfigurationError, match="NOTION_MCP_AUTH_TOKEN"):
+        wiring.build_card_publisher(NotionMCPSettings(url=url, auth_token=""))
+
+
+def test_notion_mcp_app_registers_card_writes_only_when_switched_on(monkeypatch):
+    from job_matching.infrastructure.notion import server as notion_server
+
+    built = []
+    real = notion_server.create_server
+
+    def spy(*args, **kwargs):
+        built.append(kwargs)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(notion_server, "create_server", spy)
+    off = NotionMCPSettings(port=8102, auth_token=NOTION_MCP_TOKEN)
+    on = NotionMCPSettings(port=8102, auth_token=NOTION_MCP_TOKEN, card_writes=True)
+    wiring.build_notion_mcp_app(notion_settings(), off)
+    wiring.build_notion_mcp_app(notion_settings(), on)
+    assert [b["card_writes"] for b in built] == [False, True]
+    assert {b["environment"] for b in built} == {"dev"}
+    assert all(b["prod_writes_enabled"] is False for b in built)
+
+
+def test_prod_card_writes_need_the_prod_lock_released():
+    from job_matching.infrastructure.mcp.errors import BoundaryError
+
+    on = NotionMCPSettings(port=8102, auth_token=NOTION_MCP_TOKEN, card_writes=True)
+    with pytest.raises(BoundaryError):
+        wiring.build_notion_mcp_app(notion_settings(env="prod"), on)
+    unlocked = notion_settings(env="prod", prod_writes_enabled=True)
+    assert callable(wiring.build_notion_mcp_app(unlocked, on))
