@@ -39,7 +39,8 @@ ax-job-matching-agent/
 │   │   │   ├── checkpoint/postgres.py           구현 (LangGraph PostgreSQL checkpointer)
 │   │   │   ├── private/policy_loader.py         구현
 │   │   │   ├── langfuse/prompts.py              구현 (tracing 예정)
-│   │   │   ├── deep_agents/null_explorer.py     구현 (SDK 어댑터 예정)
+│   │   │   ├── deep_agents/                     구현 (null_explorer.py — 기본, explorer.py · sdk.py — Deep Agents 어댑터,
+│   │   │   │                                          wiring 미연결, 기본 비활성)
 │   │   │   ├── parsers/kordoc_parser.py         구현 (KorDoc PDF 파서 — 운영 조립에서 Markdown, OCR 끔)
 │   │   │   ├── llm/openai_chat.py               구현 (OpenAI 채팅 모델, Responses API)
 │   │   │   ├── privacy/rule_masker.py           구현 (규칙 기반 개인정보 마스킹)
@@ -179,7 +180,12 @@ ax-job-matching-agent/
 - 모든 계약은 알 수 없는 필드를 거부한다. 등급, 점수, 순위, 선별, 발행 필드는 없다.
 - 반환 근거는 domain의 근거 장부 검증을 통과해야 반영된다. 쓸 근거가 없으면 Unknown 또는 검토 필요 상태를 그대로 둔다.
 - 비활성(기본)일 때는 `NullEvidenceExplorer`가 `disabled`를 돌려주므로 그래프는 Deep Agent 없이 끝까지 돈다.
-- SDK 어댑터는 `infrastructure/deep_agents/`에 두고, `deepagents`는 그 PR에서 선택 의존성 그룹으로 추가한다 (예정).
+- SDK 어댑터는 `infrastructure/deep_agents/explorer.py`의 `DeepAgentEvidenceExplorer`다 (구현, **wiring 미연결, 기본 비활성**). `deepagents`는 선택 의존성 `deep-agents`(`uv sync --extra deep-agents`)로만 설치되고, `sdk.deep_agent_factory(model)`이 지연 import한다. 기본 설치와 CI에는 들어가지 않는다.
+  - 도구는 요청한 지원자의 허용 문서(`allowed_documents`)만 읽는 `list_documents`·`read_document`·`search_documents` 셋뿐이다. 문서는 주입한 `MaskedDocumentSource`에서 요청의 `application_id`로만 꺼내고, 마스킹되지 않은 문서가 있으면 모델을 부르지 않고 `failed`로 끝낸다. SDK가 붙이는 todo·파일·셸·서브에이전트 도구는 `ExplorationGuard` 미들웨어가 모델에 보이지 않게 하고, 호출되면 `failed`로 끝낸다.
+  - 예산: 모델 호출과 도구 호출을 각각 한 step으로 센다. 토큰은 모델이 보고한 `usage_metadata.total_tokens`의 합이고, 보고가 없으면 `failed`(fail-closed). 시간은 탐색 전체에 건다. 한도를 넘으면 `budget_exhausted`, 모델·도구·프롬프트·범위 오류는 `failed`이며 note는 고정 문구다(문서 원문·비밀값 없음).
+  - 반환 근거는 허용 문서의 원문에 글자 그대로 있는 인용만 남긴다. 그 뒤에도 그래프의 `usable_evidence`와 domain 근거 장부 검증을 거친다.
+  - 프롬프트는 `PromptProvider`로 받는다(이름은 생성자 인자, 원문은 Langfuse). 요청 값은 데이터(JSON)로 따로 넘긴다.
+  - 협의 항목: 호출 조건·횟수, 예산 값과 그 정책 파일 위치, 허용 도구 목록, step 정의, 프롬프트 이름·변수, 문서 참조(`document_ref`) 형식과 `MaskedDocumentSource`의 포트 승격 여부.
 - 실행 시간·토큰·비용 추적은 Langfuse tracing 어댑터로 기록한다 (예정).
 
 ## 4. 포트와 Public/Private 연결 — `application/ports.py` (구현)
@@ -188,7 +194,7 @@ ax-job-matching-agent/
 |---|---|---|
 | `PolicyProvider.load(name) -> PolicyDocument` | `infrastructure/private/policy_loader.FilePolicyProvider` | 구현 |
 | `PromptProvider.get(name) -> Prompt` | `infrastructure/langfuse/prompts.LangfusePromptProvider` | 구현 |
-| `EvidenceExplorer.explore(request) -> EvidenceFindings` | `NullEvidenceExplorer` / Deep Agents 어댑터 | Null 구현, 어댑터 예정 |
+| `EvidenceExplorer.explore(request) -> EvidenceFindings` | `NullEvidenceExplorer` / `infrastructure/deep_agents/explorer.DeepAgentEvidenceExplorer` | Null 구현(기본), 어댑터 구현 · wiring 미연결 |
 | `SalaryReference.salary_band(years, base_pay) -> SalaryCheck` | `infrastructure/salary_mcp/client.SalaryMCPClient` | 구현 |
 | `NotionWorkspace.check_connection() -> NotionStatus`, `.describe_target() -> dict[str, str]` | `infrastructure/notion/client.NotionMCPClient` | 구현 (읽기 전용) |
 | 카드 발행(`CardPublisher`) | `application/cards/publishing.CardPublishingService` + `infrastructure/notion/card_gateway.NotionMCPCardGateway` | 구현, wiring 미연결 (계약은 [Notion Card Design](../lab/docs/notion-card-design.md) §6. 지금은 임시 계약 `application/contracts.py`에 있고 `ports.py` 이관은 §7) |
@@ -304,7 +310,7 @@ ax-job-matching-agent/
 - 근거 추출 노드와 기준 연결(links) 태깅의 담당
 - 지원서 원본 위치 형식 (Drive 파일 ID 등)
 - Drive 서비스 인증의 중앙화 — MCP는 폴더를 소유한 계정에서만 다운로드까지 된다. 운영 폴더를 어느 계정이 소유하고 백엔드가 어떤 인증으로 읽을지, Drive API 보완 경로를 운영에서도 켤지
-- Deep Agent 호출 조건, 횟수, 예산, 허용 도구
+- Deep Agent 호출 조건, 횟수, 예산 값, 허용 도구, 프롬프트 이름, 문서 참조 형식 (어댑터는 구현, 그래프·wiring 연결은 후속 PR)
 - 문서 파서 선택과 연동 방식, 글자 추출 실패 기준의 값(평가 정책의 `min_text_chars`)
 - API 형태 (배치 실행, 재선별, 결과 조회)와 평가 결과 판 식별 방식
 - Notion 카드에서 뒤로 미룬 것 — [Notion Card Design](../lab/docs/notion-card-design.md) §8. 속성 15개, 본문 여덟 묶음, 발행 규칙, 템플릿 위치(`application/`)는 그 문서로 확정했다

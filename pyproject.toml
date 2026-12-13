@@ -35,6 +35,13 @@ dependencies = [
     "langchain-openai>=1.8.8",
 ]
 
+[project.optional-dependencies]
+# Deep Agent evidence explorer (WBS 3.9), off by default: uv sync --extra deep-agents.
+# Newer deepagents releases need google-genai, which caps tenacity below our floor.
+deep-agents = [
+    "deepagents>=0.3.3,<0.4",
+]
+
 [dependency-groups]
 dev = [
     "ipykernel>=7.4.0",
