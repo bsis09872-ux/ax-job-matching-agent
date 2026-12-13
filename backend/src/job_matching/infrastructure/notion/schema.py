@@ -103,8 +103,9 @@ def compare(properties: dict[str, Any]) -> SchemaDiff:
             names = {o.get("name") for o in have if isinstance(o, dict)}
             if lacking := [o for o in spec.options if o not in names]:
                 diff.missing_options[spec.name] = lacking
+                # Re-sent as they are (ID, name, colour) so none is changed.
                 diff.existing_options[spec.name] = [
-                    {"name": o["name"]}
+                    {k: o[k] for k in ("id", "name", "color") if k in o}
                     for o in have
                     if isinstance(o, dict) and "name" in o
                 ]
@@ -118,7 +119,11 @@ def _definition(spec: PropertySpec) -> dict[str, Any]:
 
 
 def update_payload(diff: SchemaDiff) -> dict[str, Any]:
-    """PATCH /data_sources/{id} body that only adds properties and options."""
+    """PATCH /data_sources/{id} body that only adds properties and options.
+
+    Existing options are re-sent unchanged (Notion drops options left out), so
+    nothing is deleted or renamed; types are never changed.
+    """
     if not diff.appliable:
         raise ValueError("Schema has properties of the wrong type; fix them by hand")
     properties: dict[str, Any] = {
@@ -131,3 +136,40 @@ def update_payload(diff: SchemaDiff) -> dict[str, Any]:
             spec.type: {"options": keep + [{"name": o} for o in lacking]}
         }
     return {"properties": properties}
+
+
+PlanAction = Literal["add", "blocked"]
+
+
+@dataclass(frozen=True)
+class PlanItem:
+    """One line of the schema plan: names and types only, never values or IDs."""
+
+    action: PlanAction  # add: property or options · blocked: wrong type
+    name: str
+    type: str
+    detail: str = ""
+
+
+def plan(diff: SchemaDiff) -> list[PlanItem]:
+    """What an additive apply would do, in card design order.
+
+    ``add`` creates a missing property (with its options) or adds missing
+    options to an existing select, keeping its options. ``blocked`` is a wrong
+    type or a differently named title: it stops the apply step and needs a
+    person (a type change is a separate migration, never automatic).
+    """
+    items: list[PlanItem] = []
+    for spec in CARD_PROPERTIES:
+        if spec.name in diff.wrong_type:
+            _, actual = diff.wrong_type[spec.name]
+            items.append(PlanItem("blocked", spec.name, spec.type, f"actual: {actual}"))
+        elif spec.name in diff.missing:
+            detail = f"options: {', '.join(spec.options)}" if spec.options else ""
+            items.append(PlanItem("add", spec.name, spec.type, detail))
+        elif spec.name in diff.missing_options:
+            lacking = ", ".join(diff.missing_options[spec.name])
+            items.append(
+                PlanItem("add", spec.name, spec.type, f"add options: {lacking}")
+            )
+    return items

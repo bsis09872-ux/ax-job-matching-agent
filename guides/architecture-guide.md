@@ -52,6 +52,7 @@ ax-job-matching-agent/
 │   │   ├── wiring.py                            구현
 │   │   ├── mcp_servers.py                       구현 (자체 MCP 서버 진입점)
 │   │   ├── checkpoints.py                       구현 (체크포인트 테이블 관리 명령)
+│   │   ├── notion_schema.py                     구현 (Notion 카드 DB 속성 dry-run · DEV 추가 명령)
 │   │   ├── drive_auth.py                        구현 (팀원별 Drive OAuth 인증·연결 검증 명령)
 │   │   ├── demo/                                구현 (합성 데이터 로컬 배치 — 운영 경로에서 쓰지 않음)
 │   │   └── evaluate.py                          구현 (실제 평가 배치 명령)
@@ -82,11 +83,12 @@ ax-job-matching-agent/
 | wiring | 설정에 따라 구현체를 골라 포트에 주입 | 전부 |
 | mcp_servers | 자체 MCP 서버 진입점. `.env`를 `override=False`로 읽고 wiring으로 앱을 만들어 실행 | wiring, shared |
 | checkpoints | 체크포인트 테이블 관리 명령(`setup`, `check`). `.env`를 `override=False`로 읽는다 | wiring, shared, infrastructure.checkpoint |
+| notion_schema | Notion 카드 DB 속성 비교 명령. 기본 dry-run(DEV·PROD), `--apply`는 DEV에서 빠진 속성·선택지를 추가하고 PROD는 쓰기 잠금으로 거부한다([Notion Schema Guide](notion-schema-guide.md)). `.env`를 `override=False`로 읽는다 | wiring, shared, infrastructure.notion |
 | drive_auth | Drive OAuth 인증·확인·연결 검증 명령(`login`, `check`, `verify`). `infrastructure/drive/google_drive.py`의 `authenticate`를 재사용하고 브라우저 동의와 터미널 승인 단계만 넘긴다 | wiring, infrastructure.drive, shared |
 | evaluate | 실제 평가 배치 명령(`run`, `resume`, `show`). `wiring.open_evaluation_deps`로 운영 협력자를 조립하고 카드는 로컬 폴더에 쓴다. 결과는 `synthetic: false`인 `BatchReport`다([Evaluation Run Guide](evaluation-run-guide.md)) | wiring, application, infrastructure.cards, shared |
 | demo | 합성 지원자와 결정론적 대역으로 실제 그래프·유스케이스를 돌리는 로컬 배치 명령(`run`, `resume`, `show`, `schema`). 결과는 `synthetic: true`인 `BatchReport` JSON이다 | wiring, application, domain, shared |
 
-의존 방향과 금지 import는 `backend/tests/test_architecture.py`가 검사한다. `wiring`, `mcp_servers`, `checkpoints`, `drive_auth`, `demo`, `evaluate`는 조립 계층이라 어느 계층도 import하지 않는다. 운영 조립 모듈(`wiring`, `mcp_servers`, `checkpoints`, `drive_auth`, `evaluate`)은 `demo`를 import하지 않는다.
+의존 방향과 금지 import는 `backend/tests/test_architecture.py`가 검사한다. `wiring`, `mcp_servers`, `checkpoints`, `drive_auth`, `demo`, `evaluate`, `notion_schema`는 조립 계층이라 어느 계층도 import하지 않는다. 운영 조립 모듈(`wiring`, `mcp_servers`, `checkpoints`, `drive_auth`, `evaluate`, `notion_schema`)은 `demo`를 import하지 않는다.
 
 ## 3. 실행 흐름과 LangGraph · Deep Agents 경계
 
@@ -166,7 +168,7 @@ ax-job-matching-agent/
 - 생성 응답이 유실되면 다음 발행이 조회로 찾아 이어 쓴다. 생성·갱신은 해시를 비운 속성 → 본문 → 해시 포함 자동 속성 순서로 써서, 중간에 실패한 카드는 다음 발행에서 다시 쓴다. 같은 배치 ID + 지원서 ID 카드가 둘 이상이면 삭제하지 않고 오류로 보고한다.
 - 같은 배치를 동시에 재선별하는 경우는 범위 밖이다(한 thread 한 실행, 위 `BatchBusy`).
 - Notion 쓰기는 자체 MCP 서버의 카드 도구(`find_card`·`list_batch_cards`·`create_card`·`update_card`·`set_card_selection`)로 한다. 서버를 `card_writes=True`로 만들 때만 등록되고, wiring은 아직 켜지 않는다. HR 속성(HR 결정·사유)과 HR 메모 영역은 자동 갱신에서 쓰지 않는다.
-- DB 초기화: `check_card_schema`(dry-run, 읽기 전용) → 승인 → `apply_schema(confirm=True)`(누락 속성·선택지 추가만, 삭제·타입 변경 없음) → 재검사.
+- DB 초기화: `check_card_schema`(dry-run, 읽기 전용) → 승인 → `apply_schema(confirm=True)`(누락 속성·선택지 추가만, 삭제·타입 변경 없음) → 재검사. 명령은 `python -m job_matching.notion_schema`(기본 dry-run, `--apply`는 DEV)다. 타입은 자동으로 바꾸지 않는다(별도 마이그레이션). PROD 쓰기는 `prod_writes_enabled=True`를 조립 계층이 넘길 때만 열리고 기본은 잠김이다(`apply_schema`, `CardWriter`, `create_server(card_writes=True, environment=...)`). 카드 도구는 스키마에 빠진 속성이나 타입 불일치가 있으면 쓰지 않는다([Notion Schema Guide](notion-schema-guide.md)).
 
 ### Deep Agent 계약 — `application/deep_agent.py` (구현)
 

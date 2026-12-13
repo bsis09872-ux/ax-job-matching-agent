@@ -5,7 +5,8 @@ application/     ports, use cases, graph: no infrastructure, presentation, SDKs
 infrastructure/  adapters: may use application ports and domain, not graph or UI
 presentation/    may use application and domain, never infrastructure directly
 shared/          settings and errors only
-wiring, mcp_servers, checkpoints, drive_auth, demo, evaluate  composition roots: no layer
+wiring, mcp_servers, checkpoints, drive_auth, demo, evaluate, notion_schema
+composition roots: no layer
 may import them (demo is the local synthetic batch, evaluate the real one; no production
 root may import demo)
 """
@@ -56,6 +57,7 @@ RULES = {
             "drive_auth",
             "demo",
             "evaluate",
+            "notion_schema",
         )
     ),
     # The graph receives a checkpointer from wiring; it never opens one itself.
@@ -73,6 +75,7 @@ RULES = {
             "drive_auth",
             "demo",
             "evaluate",
+            "notion_schema",
         )
     ),
     "infrastructure": (
@@ -86,6 +89,7 @@ RULES = {
         f"{OWN}.drive_auth",
         f"{OWN}.demo",
         f"{OWN}.evaluate",
+        f"{OWN}.notion_schema",
     ),
     "presentation": (
         f"{OWN}.infrastructure",
@@ -95,6 +99,7 @@ RULES = {
         f"{OWN}.drive_auth",
         f"{OWN}.demo",
         f"{OWN}.evaluate",
+        f"{OWN}.notion_schema",
     ),
     "shared": tuple(
         f"{OWN}.{layer}"
@@ -109,6 +114,7 @@ RULES = {
             "drive_auth",
             "demo",
             "evaluate",
+            "notion_schema",
         )
     ),
 }
@@ -158,6 +164,7 @@ def test_rules_detect_a_violation():
     assert all(forbidden(f"{OWN}.checkpoints", rules) for rules in RULES.values())
     assert all(forbidden(f"{OWN}.drive_auth", rules) for rules in RULES.values())
     assert all(forbidden(f"{OWN}.demo", rules) for rules in RULES.values())
+    assert all(forbidden(f"{OWN}.notion_schema", rules) for rules in RULES.values())
     assert forbidden("psycopg_pool", RULES["application"])
     assert forbidden("langgraph.checkpoint.postgres.aio", RULES["application"])
     assert not forbidden("langgraph.checkpoint.base", RULES["application"])
@@ -171,6 +178,7 @@ def test_production_wiring_never_uses_the_demo():
         "checkpoints.py",
         "drive_auth.py",
         "evaluate.py",
+        "notion_schema.py",
     ]
     for name in roots:
         path = PACKAGE / name
