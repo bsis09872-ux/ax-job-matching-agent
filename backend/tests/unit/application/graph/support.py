@@ -32,13 +32,16 @@ from job_matching.application.contracts import (
 )
 from job_matching.application.graph.runtime import GraphDeps, GraphSettings, Retry
 from job_matching.application.graph.state import CHECKPOINT_TYPES
+from job_matching.application.ports import Prompt
 from job_matching.application.use_cases.policies import load_policies
 from job_matching.domain.state import (
     Application,
     Challenge,
     CriterionEval,
+    Document,
     EvaluatorOutput,
     Fact,
+    Ledger,
     PayAsk,
     Question,
     Risk,
@@ -271,6 +274,47 @@ class Reviewer:
             note="합성 검토",
             evidence_ids=disagreement.evidence_ids,
         )
+
+
+# ── prompts and models (for the LLM-backed collaborators) ─
+
+
+class Prompts:
+    """Fake PromptProvider: one template for every name; records the names asked."""
+
+    def __init__(self, template: str | list, error: Exception | None = None) -> None:
+        self.template, self.error, self.asked = template, error, []
+
+    def get(self, name: str) -> Prompt:
+        self.asked.append(name)
+        if self.error:
+            raise self.error
+        return Prompt(name=name, version=3, template=self.template)
+
+
+class Model:
+    """Fake chat model: returns whatever ``answer(schema, messages)`` returns."""
+
+    def __init__(self, answer) -> None:
+        self.answer, self.schema, self.messages = answer, None, []
+
+    def with_structured_output(self, schema):
+        self.schema = schema
+        return self
+
+    async def ainvoke(self, messages):
+        self.messages.append(messages)
+        return self.answer(self.schema, messages)
+
+
+def ledger(*facts: Fact) -> Ledger:
+    """A ledger whose single masked document contains every fact's quote."""
+    text = " ".join(f.quote for f in facts) + " " + FILLER * 2
+    return Ledger(
+        documents=[Document(kind="이력서", text=text, masked=True)],
+        facts=list(facts),
+        min_text_chars=bundle().evaluation.min_text_chars,
+    )
 
 
 # ── salary, questions, cards ────────────────────────────
