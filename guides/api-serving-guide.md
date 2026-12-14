@@ -55,14 +55,20 @@ uv run --locked python -m job_matching.serve --cards-dir <카드 폴더> \
 | 상태 | `error` | 언제 |
 |---|---|---|
 | 422 | `invalid_request` | 본문·경로 검증 실패. `fields`에 위치(`body.applications.0.track`)와 오류 종류만 |
+| 400 | `bad_request` | 본문을 읽을 수 없음(예: UTF-8이 아님) |
+| 400 | `invalid_host` | 허용하지 않은 Host 헤더(§5) |
+| 403 | `origin_not_allowed` | 상태를 바꾸는 요청의 Origin이 서버 자신의 Origin이 아님(§5) |
 | 404 | `batch_not_found` | 체크포인트도, 이 프로세스의 실행 기록도 없음 |
+| 404 | `not_found` | 없는 경로 |
+| 405 | `method_not_allowed` | 경로가 받지 않는 메서드(`Allow` 헤더 유지) |
 | 409 | `batch_busy` | 같은 배치에서 실행이 진행 중 (`BatchBusy`) |
+| 409 | `server_busy` | 다른 배치가 실행 중 — 서버당 한 번에 한 배치(§3) |
 | 409 | `batch_exists` | 이미 체크포인트가 있는 배치 ID로 시작 |
+| 409 | `batch_not_started` | 첫 체크포인트를 쓰기 전에 실패한 배치를 재개 — 같은 ID로 다시 시작 |
 | 409 | `policies_changed` | 배치 시작 때와 정책 버전이 다름 — 새 배치로 시작 |
 | 409 | `batch_conflict` | 그 밖의 `BatchError` |
 | 503 | `not_configured` | 설정·정책·프롬프트 오류 |
-| 500 | `internal_error` | 예상하지 못한 오류 |
-| 400 | — | 허용하지 않은 Host 헤더(§5) |
+| 500 | `internal_error` | 예상하지 못한 오류. 서버 로그에는 메서드와 예외 타입 이름만 남고 메시지·traceback은 남지 않는다 |
 
 `BatchReport`에는 HR 화면용으로 지원자 이름과 카드 본문(근거 인용)이 들어 있다. 응답을 저장하거나 공유 저장소에 올리지 않는다.
 
@@ -78,12 +84,14 @@ uv run --locked python -m job_matching.serve --cards-dir <카드 폴더> \
   |---|---|---|
   | `running` | 이 프로세스에서 실행 중 | 기다린다 |
   | `finished` | 체크포인트의 남은 단계가 없음 | `report`가 최종 결과 |
-  | `failed` | 마지막 실행이 오류·취소로 끝났고 남은 단계가 있음 | 원인 확인 후 `resume` |
+  | `failed` | 마지막 실행이 오류·취소로 끝났고 끝나지 않음 | `checkpoint.exists`가 true면 원인 확인 후 `resume`, false면(첫 체크포인트 전 실패) 같은 ID로 다시 `POST /api/batches` |
   | `interrupted` | 남은 단계가 있는데 실행 기록이 없음(재시작 뒤 등) | `resume` |
 
 - 같은 배치에는 한 번에 하나의 실행만 돈다. API가 등록 단계에서 확인하고(확인과 등록 사이에 await가 없다) 유스케이스도 자체 `BatchBusy` 검사를 한다. 동시에 들어온 두 번째 시작·재개는 409 `batch_busy`다.
+- **서버당 한 번에 한 배치(MVP).** 다른 배치가 실행 중이면 새 시작·재개는 409 `server_busy`다. 이미 끝난 배치의 재개(200)와 조회는 그대로 된다. 배치 안의 지원자 병렬 처리는 그래프 설정 그대로이고, CLI와 평가 정책에는 영향이 없다. 비용·rate limit을 CLI 한 번 실행과 같은 수준으로 묶기 위한 제한이다.
 - 백그라운드 실행이 실패하면 기록은 `failed`와 예외 타입 이름만 남기고, 로그에도 배치 thread ID · 유스케이스 · 타입 이름만 쓴다. 노드 안의 외부 호출 실패는 지금처럼 `SystemIssue`(지원자 `issues`, `batch_issues`)로 결과에 남는다.
 - 종료(SIGINT 등) 시 lifespan이 진행 중인 실행을 취소하고 끝날 때까지 기다린 뒤(기록 `cancelled`) 협력자와 체크포인트 풀을 닫는다.
+- Windows selector 루프의 KorDoc 스레드 클라이언트는 이미 시작한 파싱을 취소로 멈추지 못한다. 엔진 종료(`aclose`)는 그 파싱이 끝날 때까지 기다린 뒤 워커를 닫고 임시 폴더를 지운다. 그래서 파싱 중에 서버를 멈추면 종료가 최대 `JOB_MATCHING_KORDOC_TIMEOUT_SECONDS`만큼 늦어질 수 있다. 실제 엔진으로 확인한 결과 충돌·임시 폴더 잔존·node 프로세스 잔존은 없었다(`test_api_kordoc.py`).
 
 ## 4. 복구 범위와 한계
 
@@ -101,9 +109,10 @@ uv run --locked python -m job_matching.serve --cards-dir <카드 폴더> \
 
 ## 5. 보안
 
-- 기본은 루프백(`127.0.0.1`)에만 바인딩하고, Host 헤더도 `127.0.0.1`·`localhost`만 받는다(DNS rebinding 방지, 그 밖은 400).
-- 루프백이 아닌 주소에 바인딩하려면 `JOB_MATCHING_API_ALLOWED_HOSTS`에 받을 Host 값을 적어야 하고, 없으면 시작하지 않는다(MCP 서버와 같은 규칙). **API에는 인증이 없으므로** 루프백 밖 노출은 인증을 붙이기 전에는 하지 않는다.
-- 접근 로그는 끈다. 응답·로그에 인증 정보, 입력 값, 예외 원문을 넣지 않는다.
+- 기본은 루프백(`127.0.0.1`)에만 바인딩하고, Host 헤더도 `127.0.0.1`·`localhost`·`[::1]`만 정확히 일치로 받는다(DNS rebinding 방지, 그 밖은 400 `invalid_host`). `JOB_MATCHING_API_HOST=::1`도 루프백으로 동작한다.
+- 루프백이 아닌 주소에 바인딩하려면 `JOB_MATCHING_API_ALLOWED_HOSTS`에 받을 Host 값을 적어야 하고, 없으면 시작하지 않는다(MCP 서버와 같은 규칙). 값은 정확한 이름이어야 하고 와일드카드(`*`)는 시작을 거부한다. IPv6 값은 `::1`처럼 적어도 된다. **API에는 인증이 없으므로** 루프백 밖 노출은 인증을 붙이기 전에는 하지 않는다.
+- **CSRF 방어.** 상태를 바꾸는 요청(POST·PUT·PATCH·DELETE)에 `Origin` 헤더가 있으면, 서버 자신의 Origin(허용 Host × `http` × 바인딩 포트, 예: `http://127.0.0.1:8000`) 중 하나와 **정확히** 같아야 한다. 다르거나 `null`이거나 Origin이 둘 이상이면 403 `origin_not_allowed`다. Origin이 없는 클라이언트(curl, 스크립트, CLI)는 그대로 쓸 수 있고, 같은 서버의 Swagger UI도 동작한다. 조회(GET)는 검사하지 않는다(다른 사이트는 응답을 읽을 수 없다).
+- 접근 로그는 끈다. 응답·로그에 인증 정보, 입력 값, 예외 원문을 넣지 않는다. 요청 처리 중 예상 못 한 예외는 앱 안에서 고정 500으로 끝나며 uvicorn까지 전파되지 않는다.
 - 이 API는 Jinja2 HR 화면(`presentation/preview.py`)과 아직 연결하지 않았다.
 
 ## 6. 테스트
@@ -112,6 +121,6 @@ uv run --locked python -m job_matching.serve --cards-dir <카드 폴더> \
 uv run --locked pytest -q backend/tests/unit/presentation backend/tests/unit/test_serve.py backend/tests/unit/demo/test_demo_serve.py
 ```
 
-- 기본 테스트는 데모 대역과 memory 체크포인트로 오프라인에서 돈다(시작 → 202 → 상태 → 결과, 404, 409, 검증 오류, 실패 기록, 종료 시 취소, 새 앱에서 재개, Host 제한, 응답·로그에 합성 이름·토큰이 없는지).
+- 기본 테스트는 데모 대역과 memory 체크포인트로 오프라인에서 돈다(시작 → 202 → 상태 → 결과, 404, 409, 검증 오류, 실패 기록, 종료 시 취소, 새 앱에서 재개, Host 제한, Origin 검사, 고정 500과 로그, 400·404·405 형식, 첫 체크포인트 전 실패, 서버당 한 배치, 같은 새 배치의 동시 시작, 응답·로그에 합성 이름·토큰이 없는지).
 - PostgreSQL 재시작 시나리오(`test_api_postgres.py`)는 `JOB_MATCHING_TEST_DATABASE_URL`이 있을 때만 돈다. 테스트가 만든 임시 schema에서만 쓰고 끝나면 지운다.
-- KorDoc 루프 테스트는 `JOB_MATCHING_TEST_KORDOC_NODE`·`_CLI`가 있을 때만 돈다.
+- KorDoc 테스트(서버 루프에서 엔진 시작, 파싱 중 서버 종료 `test_api_kordoc.py`)는 `JOB_MATCHING_TEST_KORDOC_NODE`·`_CLI`가 있을 때만 돈다.
