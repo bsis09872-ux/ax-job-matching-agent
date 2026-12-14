@@ -7,8 +7,7 @@ Collaborators are the demo stand-ins: no model or other external call.
 
 import os
 import secrets
-import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 
 import api_support as s
 import pytest
@@ -58,6 +57,16 @@ def postgres_opener(conninfo: str, deps):
     return open_service
 
 
+@contextmanager
+def checkpoint_reader(conninfo: str):
+    """A synchronous reader of the same tables, for the test thread to poll."""
+    from langgraph.checkpoint.postgres import PostgresSaver
+
+    with PostgresSaver.from_conn_string(conninfo) as saver:
+        saver.serde = wiring.build_checkpoint_serde()
+        yield saver.get_tuple
+
+
 def test_status_and_resume_survive_a_restart(schema_conninfo):
     batch_id = "api-pg-" + secrets.token_hex(4)
     held = APPS[0].resume_ref
@@ -75,7 +84,9 @@ def test_status_and_resume_survive_a_restart(schema_conninfo):
         others = [a.resume_ref for a in APPS[1:]]
         s.wait_for(lambda: all(documents.calls[r] for r in others))
         assert c.get(f"/api/batches/{batch_id}").json()["state"] == "running"
-        time.sleep(1.0)  # let the others finish and write their checkpoints
+        # The others' writes are in PostgreSQL before shutdown.
+        with checkpoint_reader(schema_conninfo) as get_tuple:
+            s.wait_for_saved(get_tuple, batch_id, len(APPS) - 1)
     # Shutdown cancelled the run and closed the pool.
 
     documents.released.set()

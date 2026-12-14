@@ -79,7 +79,37 @@ def test_serve_with_deep_agent_enabled_stops_like_evaluate(
 def test_loopback_is_the_default_bind():
     settings = serve.ApiServerSettings()
     assert (settings.host, settings.port) == ("127.0.0.1", 8000)
-    assert serve.host_allowlist(settings) == ["127.0.0.1", "localhost"]
+    assert serve.host_allowlist(settings) == ["127.0.0.1", "localhost", "[::1]"]
+
+
+def test_ipv6_loopback_bind_accepts_its_own_host_and_origin(
+    edges, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("JOB_MATCHING_API_HOST", "::1")
+    monkeypatch.setenv("JOB_MATCHING_API_PORT", "8123")
+    fake = NoServe()
+    assert (
+        serve.main(["--cards-dir", str(tmp_path), *RUN], env_file=None, serve=fake) == 0
+    )
+    app, host, port = fake.calls[0]
+    assert (host, port) == ("::1", 8123)
+    with TestClient(app, base_url="http://[::1]:8123") as c:
+        assert c.get("/health/live").status_code == 200
+        own = {"origin": "http://[::1]:8123"}
+        foreign = {"origin": "http://evil.example"}
+        # Same-origin POST passes the Origin check (then fails validation).
+        assert c.post("/api/batches", json={}, headers=own).status_code == 422
+        assert c.post("/api/batches", json={}, headers=foreign).status_code == 403
+
+
+def test_allowed_hosts_are_exact_names(monkeypatch):
+    monkeypatch.setenv("JOB_MATCHING_API_HOST", "0.0.0.0")
+    monkeypatch.setenv("JOB_MATCHING_API_ALLOWED_HOSTS", "::1, Eval.Internal")
+    settings = serve.ApiServerSettings()
+    assert serve.host_allowlist(settings) == ["[::1]", "eval.internal"]
+    monkeypatch.setenv("JOB_MATCHING_API_ALLOWED_HOSTS", "*.internal")
+    with pytest.raises(serve.ConfigurationError, match="wildcard"):
+        serve.host_allowlist(serve.ApiServerSettings())
 
 
 def test_missing_settings_stop_before_anything_listens(

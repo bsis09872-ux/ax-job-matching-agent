@@ -91,3 +91,21 @@ def wait_for(predicate, timeout=10.0) -> None:
     while not predicate():
         assert time.monotonic() < deadline
         time.sleep(0.005)
+
+
+def thread_of(batch_id: str) -> str:
+    return f"batch:{BUNDLE.posting.id}:{batch_id}"
+
+
+def saved_tasks(get_tuple, batch_id: str) -> int:
+    """Finished tasks whose writes the latest batch checkpoint holds.
+
+    While applicants run in parallel, each one that finishes leaves its writes
+    on the checkpoint before the step ends; this counts them.
+    """
+    found = get_tuple({"configurable": {"thread_id": thread_of(batch_id)}})
+    return len({w[0] for w in found.pending_writes}) if found else 0
+
+
+def wait_for_saved(get_tuple, batch_id: str, count: int, timeout=10.0) -> None:
+    wait_for(lambda: saved_tasks(get_tuple, batch_id) >= count, timeout)

@@ -4,17 +4,19 @@ Collaborators are the demo stand-ins (no external call). Runs go through the
 background task registry exactly as in the server; tests poll the status URL.
 """
 
+import asyncio
 import json
 import logging
-import time
 from pathlib import Path
 
 import api_support as s
 import pytest
 
+from job_matching.application.use_cases.batch import BatchBusy
 from job_matching.demo import demo_deps
 from job_matching.demo.applications import demo_batch
-from job_matching.presentation.api.app import create_app
+from job_matching.presentation.api.app import LOOPBACK_HOSTS, create_app, local_origins
+from job_matching.shared import aio
 
 SAMPLE = Path(__file__).parents[2] / "fixtures" / "demo" / "batch-report.json"
 APPS, FILES = demo_batch()
@@ -253,7 +255,8 @@ def test_shutdown_cancels_running_runs_and_a_new_app_resumes_from_the_checkpoint
         others = [a.resume_ref for a in APPS[1:]]
         s.wait_for(lambda: all(documents.calls[r] for r in others))
         assert c.get("/api/batches/b1").json()["state"] == "running"
-        time.sleep(0.5)  # let the other applicants finish and checkpoint their writes
+        # The other applicants' writes are on the checkpoint before shutdown.
+        s.wait_for_saved(opener.saver.get_tuple, "b1", len(APPS) - 1)
     # Leaving the client ran the lifespan shutdown: the run was cancelled.
     record = opener.services[0]._runs[f"batch:{s.BUNDLE.posting.id}:b1"]
     assert record.state == "cancelled" and record.task.done()
@@ -285,3 +288,191 @@ def test_only_loopback_host_headers_are_accepted():
         assert (
             c.get("/health/live", headers={"host": "evil.example"}).status_code == 400
         )
+
+
+def test_state_changing_requests_need_an_exact_own_origin():
+    documents, opener = world()
+    app = create_app(opener, allowed_origins=local_origins(LOOPBACK_HOSTS, 8000))
+    refused = [
+        "http://evil.example",
+        "null",
+        "http://127.0.0.1:8000.evil.example",  # a prefix is not a match
+        "http://evil.example/http://127.0.0.1:8000",
+        "http://127.0.0.1:9999",  # other port
+        "https://127.0.0.1:8000",  # other scheme
+        "http://127.0.0.1:8000/",
+    ]
+    with s.local_client(app) as c:
+        for origin in refused:
+            for r in (
+                c.post("/api/batches", json=body(), headers={"origin": origin}),
+                c.post("/api/batches/b1/resume", headers={"origin": origin}),
+            ):
+                assert r.status_code == 403, origin
+                assert r.json()["error"] == "origin_not_allowed"
+                assert origin not in r.text
+        two = [("origin", "http://127.0.0.1:8000"), ("origin", "http://evil.example")]
+        assert c.post("/api/batches/b1/resume", headers=two).status_code == 403
+        # Nothing ran for any refused request.
+        assert c.get("/api/batches/b1").status_code == 404
+        assert not documents.calls
+
+        # Reads are not checked: the browser keeps their answers from other sites.
+        assert (
+            c.get("/health/live", headers={"origin": "http://evil.example"}).status_code
+            == 200
+        )
+        # The server's own pages (Swagger UI) and clients with no Origin work.
+        own = {"origin": "http://LOCALHOST:8000"}
+        assert c.post("/api/batches/b1/resume", headers=own).status_code == 404
+        assert c.post("/api/batches/b1/resume").status_code == 404
+        assert c.post("/api/batches", json=body(), headers=own).status_code == 202
+        assert s.wait(c, "b1")["state"] == "finished"
+
+
+def test_unexpected_errors_are_a_fixed_500_and_a_type_name_in_the_log(caplog):
+    _, opener = world()
+    caplog.set_level(logging.DEBUG)
+
+    async def broken(batch_id):
+        raise RuntimeError(f"{SECRET_NAME} {SECRET_TOKEN}")
+
+    # The default TestClient re-raises whatever reaches the server; passing
+    # proves the exception stops inside the app.
+    with s.local_client(create_app(opener)) as c:
+        opener.services[0].snapshot = broken
+        responses = [
+            c.get("/api/batches/b1"),
+            c.get("/api/batches/b1/report"),
+            c.post("/api/batches", json=body()),
+        ]
+    for r in responses:
+        assert r.status_code == 500
+        assert r.json() == {
+            "error": "internal_error",
+            "message": "Internal error",
+            "fields": [],
+        }
+    assert SECRET_NAME not in caplog.text and SECRET_TOKEN not in caplog.text
+    assert "RuntimeError" in caplog.text
+    assert not any(r.exc_info for r in caplog.records)
+
+
+def test_http_errors_use_the_error_body():
+    _, opener = world()
+    with s.local_client(create_app(opener)) as c:
+        missing = c.get("/nope")
+        method = c.delete("/api/batches/b1")
+        host = c.get("/health/live", headers={"host": "evil.example"})
+        unreadable = c.post(
+            "/api/batches",
+            content=b'{"applications": "\x80"}',  # not UTF-8: unreadable
+            headers={"content-type": "application/json"},
+        )
+    assert (missing.status_code, missing.json()["error"]) == (404, "not_found")
+    assert (method.status_code, method.json()["error"]) == (405, "method_not_allowed")
+    assert "GET" in method.headers["allow"]
+    assert (host.status_code, host.json()["error"]) == (400, "invalid_host")
+    assert (unreadable.status_code, unreadable.json()["error"]) == (400, "bad_request")
+    for r in (missing, method, host, unreadable):
+        assert set(r.json()) == {"error", "message", "fields"}
+        assert "detail" not in r.json()
+
+
+class FailFirstInvoke:
+    """The graph, except that the first run fails before writing anything."""
+
+    def __init__(self, graph):
+        self.graph, self.failed = graph, False
+
+    def __getattr__(self, name):
+        return getattr(self.graph, name)
+
+    async def ainvoke(self, *args, **kwargs):
+        if not self.failed:
+            self.failed = True
+            raise RuntimeError(SECRET_TOKEN)
+        return await self.graph.ainvoke(*args, **kwargs)
+
+
+def test_a_run_that_failed_before_its_first_checkpoint_is_started_again():
+    documents, opener = world()
+    with s.local_client(create_app(opener)) as c:
+        service = opener.services[0]
+        service.graph = FailFirstInvoke(service.graph)
+        assert c.post("/api/batches", json=body()).status_code == 202
+        failed = s.wait(c, "b1")
+        assert failed["state"] == "failed"
+        assert failed["run"]["error_type"] == "RuntimeError"
+        assert failed["checkpoint"] == {
+            "exists": False,
+            "pending": [],
+            "same_policies": None,
+        }
+        resume = c.post("/api/batches/b1/resume")
+        assert (resume.status_code, resume.json()["error"]) == (
+            409,
+            "batch_not_started",
+        )
+        assert SECRET_TOKEN not in resume.text + json.dumps(failed)
+
+        assert c.post("/api/batches", json=body()).status_code == 202
+        assert s.wait(c, "b1")["state"] == "finished"
+    assert all(n == 1 for n in documents.calls.values())
+
+
+def test_one_active_batch_per_server():
+    held = APPS[0].resume_ref
+    documents, opener = world(hold={held})
+    with s.local_client(create_app(opener)) as c:
+        assert c.post("/api/batches", json=body("b1")).status_code == 202
+        s.wait_for(documents.held.is_set)
+        other = c.post("/api/batches", json=body("b2"))
+        assert (other.status_code, other.json()["error"]) == (409, "server_busy")
+        assert c.post("/api/batches/b2/resume").status_code == 404  # never started
+        assert c.get("/api/batches/b2").status_code == 404
+
+        documents.released.set()
+        assert s.wait(c, "b1")["state"] == "finished"
+        assert c.post("/api/batches", json=body("b2")).status_code == 202
+        # A finished batch still answers while another one runs.
+        assert c.post("/api/batches/b1/resume").status_code == 200
+        assert s.wait(c, "b2")["state"] == "finished"
+
+
+class SlowReads:
+    """The graph with a pause in every state read, so two requests interleave."""
+
+    def __init__(self, graph):
+        self.graph = graph
+
+    def __getattr__(self, name):
+        return getattr(self.graph, name)
+
+    async def aget_state(self, *args, **kwargs):
+        await asyncio.sleep(0.01)
+        return await self.graph.aget_state(*args, **kwargs)
+
+
+def test_concurrent_starts_of_one_new_batch_claim_it_once():
+    documents, opener = world()
+
+    async def scenario():
+        async with opener() as service:
+            service.graph = SlowReads(service.graph)
+            outcomes = await asyncio.gather(
+                service.start("b1", APPS),
+                service.start("b1", APPS),
+                return_exceptions=True,
+            )
+            record = service._runs[s.thread_of("b1")]
+            await record.task
+            await service.aclose()
+            return outcomes, record
+
+    with asyncio.Runner(loop_factory=aio.loop_factory()) as runner:
+        outcomes, record = runner.run(scenario())
+    assert sorted(type(o).__name__ for o in outcomes) == ["BatchBusy", "NoneType"]
+    assert any(isinstance(o, BatchBusy) for o in outcomes)
+    assert record.state == "finished"
+    assert all(n == 1 for n in documents.calls.values())  # evaluated once
