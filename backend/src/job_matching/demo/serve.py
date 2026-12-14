@@ -85,7 +85,8 @@ def main(
         allowed_origins=local_origins(hosts, server.port),
     )
     print(
-        f"serving (synthetic) http://{server.host}:{server.port}/docs", file=sys.stderr
+        f"serving (synthetic) http://{serve.as_host_header(server.host)}:{server.port}/docs",
+        file=sys.stderr,
     )
     return 0 if run(app, host=server.host, port=server.port) else 1
 

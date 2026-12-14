@@ -361,7 +361,6 @@ def create_app(
     app.add_middleware(_LocalOnly, hosts=allowed_hosts, origins=allowed_origins)
     app.add_middleware(_ContainErrors)
     _install_error_handlers(app)
-    responses = _RESPONSES
 
     @app.get("/health/live", response_model=Liveness, tags=["health"])
     async def live() -> Liveness:
@@ -387,7 +386,7 @@ def create_app(
         status_code=status.HTTP_202_ACCEPTED,
         response_model=BatchAccepted,
         tags=["batches"],
-        responses={403: responses[403], 409: responses[409]},
+        responses={403: _RESPONSES[403], 409: _RESPONSES[409]},
     )
     async def start(
         body: StartBatchRequest, service: Service, request: Request, response: Response
@@ -402,7 +401,7 @@ def create_app(
         name="batch_status",
         response_model=BatchStatusResponse,
         tags=["batches"],
-        responses={404: responses[404]},
+        responses={404: _RESPONSES[404]},
     )
     async def batch_status(batch_id: BatchId, service: Service) -> BatchStatusResponse:
         """Run state from this process plus the stored report and pending steps."""
@@ -412,7 +411,7 @@ def create_app(
         "/api/batches/{batch_id}/report",
         response_model=BatchReport,
         tags=["batches"],
-        responses={404: responses[404]},
+        responses={404: _RESPONSES[404]},
     )
     async def batch_report(batch_id: BatchId, service: Service) -> BatchReport:
         """The stored BatchReport v1 (final once the batch status is finished)."""
@@ -428,7 +427,7 @@ def create_app(
         tags=["batches"],
         responses={
             200: {"model": BatchAccepted, "description": "Already finished"},
-            **responses,
+            **_RESPONSES,
         },
     )
     async def resume(

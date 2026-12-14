@@ -476,3 +476,81 @@ def test_concurrent_starts_of_one_new_batch_claim_it_once():
     assert any(isinstance(o, BatchBusy) for o in outcomes)
     assert record.state == "finished"
     assert all(n == 1 for n in documents.calls.values())  # evaluated once
+
+
+class StaleReadFor:
+    """The graph, but state reads by one chosen task wait for ``release``.
+
+    The read itself happens at once, so what that task gets is the state from
+    before whatever runs while it waits.
+    """
+
+    def __init__(self, graph):
+        self.graph, self.task = graph, None
+        self.waiting = asyncio.Event()
+        self.release = asyncio.Event()
+
+    def __getattr__(self, name):
+        return getattr(self.graph, name)
+
+    async def aget_state(self, *args, **kwargs):
+        state = await self.graph.aget_state(*args, **kwargs)
+        if asyncio.current_task() is self.task and not self.release.is_set():
+            self.waiting.set()
+            await self.release.wait()
+        return state
+
+
+def run_service(opener, scenario):
+    async def main():
+        async with opener() as service:
+            try:
+                return await scenario(service)
+            finally:
+                await service.aclose()
+
+    with asyncio.Runner(loop_factory=aio.loop_factory()) as runner:
+        return runner.run(main())
+
+
+def test_a_start_whose_check_went_stale_is_refused_and_keeps_the_first_record():
+    documents, opener = world()
+
+    async def scenario(service):
+        stale = service.graph = StaleReadFor(service.graph)
+        second = asyncio.create_task(service.start("b1", APPS))
+        stale.task = second
+        await stale.waiting.wait()  # B saw no checkpoint and waits
+        await service.start("b1", APPS)  # A starts and finishes meanwhile
+        first = service._runs[s.thread_of("b1")]
+        await first.task
+        stale.release.set()
+        outcome = await asyncio.gather(second, return_exceptions=True)
+        return first, outcome[0], service._runs[s.thread_of("b1")]
+
+    first, outcome, kept = run_service(opener, scenario)
+    assert isinstance(outcome, BatchBusy)
+    assert kept is first and first.state == "finished"
+    assert all(n == 1 for n in documents.calls.values())
+
+
+def test_status_read_while_the_run_ends_is_current():
+    held = APPS[0].resume_ref
+    documents, opener = world(hold={held})
+
+    async def scenario(service):
+        await service.start("b1", APPS)
+        while not documents.held.is_set():
+            await asyncio.sleep(0.005)
+        stale = service.graph = StaleReadFor(service.graph)
+        reading = asyncio.create_task(service.status("b1"))
+        stale.task = reading
+        await stale.waiting.wait()  # the status read saw a pending checkpoint
+        documents.released.set()
+        await service._runs[s.thread_of("b1")].task  # the run ends meanwhile
+        stale.release.set()
+        return await reading
+
+    found = run_service(opener, scenario)
+    assert found.run.state == "finished"
+    assert found.snapshot.pending == ()  # read again: not "interrupted"

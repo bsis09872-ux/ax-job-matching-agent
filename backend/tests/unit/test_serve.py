@@ -102,6 +102,11 @@ def test_ipv6_loopback_bind_accepts_its_own_host_and_origin(
         assert c.post("/api/batches", json={}, headers=foreign).status_code == 403
 
 
+def test_a_loopback_bind_accepts_its_own_address(monkeypatch):
+    monkeypatch.setenv("JOB_MATCHING_API_HOST", "127.0.0.2")
+    assert "127.0.0.2" in serve.host_allowlist(serve.ApiServerSettings())
+
+
 def test_allowed_hosts_are_exact_names(monkeypatch):
     monkeypatch.setenv("JOB_MATCHING_API_HOST", "0.0.0.0")
     monkeypatch.setenv("JOB_MATCHING_API_ALLOWED_HOSTS", "::1, Eval.Internal")

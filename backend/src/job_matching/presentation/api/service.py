@@ -49,6 +49,9 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 RunUseCase = Literal["start_batch", "resume_batch"]
+
+# One active batch per server (MVP); applicants inside it still run in parallel.
+MAX_ACTIVE_RUNS = 1
 RunState = Literal["running", "finished", "failed", "cancelled"]
 
 
@@ -107,15 +110,11 @@ class BatchService:
         *,
         synthetic: bool,
         tracer: RunTracer = NO_TRACING,
-        max_active: int = 1,
     ) -> None:
-        if max_active < 1:
-            raise ValueError("max_active must be at least 1")
         self.graph = graph
         self.bundle = bundle
         self.synthetic = synthetic
         self.tracer = tracer
-        self.max_active = max_active
         self._runs: dict[str, RunRecord] = {}
 
     def _thread(self, batch_id: str) -> str:
@@ -125,12 +124,17 @@ class BatchService:
         run = self._runs.get(thread_id)
         return run is not None and run.state == "running"
 
-    def _check_free(self, thread_id: str) -> None:
-        """Refuse a run on a busy batch, or any run while the server is full."""
-        if self._busy(thread_id):
+    def _check_free(self, thread_id: str, seen: RunRecord | None) -> None:
+        """Refuse a run on a busy batch, or any run while the server is full.
+
+        ``seen`` is the batch's record when the request checked the checkpoint:
+        another one now means a run started (and maybe ended) meanwhile, so that
+        check is stale and the request is refused as busy, keeping the record.
+        """
+        if self._busy(thread_id) or self._runs.get(thread_id) is not seen:
             raise BatchBusy("busy")
         active = sum(1 for r in self._runs.values() if r.state == "running")
-        if active >= self.max_active:
+        if active >= MAX_ACTIVE_RUNS:
             raise ServerBusy("server busy")
 
     async def snapshot(self, batch_id: str) -> BatchSnapshot | None:
@@ -143,10 +147,12 @@ class BatchService:
         thread_id = self._thread(batch_id)
         if self._busy(thread_id):
             raise BatchBusy("busy")
+        seen = self._runs.get(thread_id)
         if await self.snapshot(batch_id) is not None:
             raise BatchExists("exists")
         self._launch(
             thread_id,
+            seen,
             "start_batch",
             lambda: start_batch(
                 self.graph, self.bundle, batch_id, applications, tracer=self.tracer
@@ -161,6 +167,7 @@ class BatchService:
         thread_id = self._thread(batch_id)
         if self._busy(thread_id):
             raise BatchBusy("busy")
+        seen = self._runs.get(thread_id)
         snapshot = await self.snapshot(batch_id)
         if snapshot is None:
             if thread_id in self._runs:  # failed before its first checkpoint
@@ -172,6 +179,7 @@ class BatchService:
             return False
         self._launch(
             thread_id,
+            seen,
             "resume_batch",
             lambda: resume_batch(self.graph, self.bundle, batch_id, tracer=self.tracer),
         )
@@ -180,13 +188,14 @@ class BatchService:
     def _launch(
         self,
         thread_id: str,
+        seen: RunRecord | None,
         use_case: RunUseCase,
         run: Callable[[], Awaitable[object]],
     ) -> None:
         # Checked again after the awaits above, now with the server-wide limit
         # (so a finished or missing batch still answers as such); no await from
         # here to the claim.
-        self._check_free(thread_id)
+        self._check_free(thread_id, seen)
         record = RunRecord(use_case=use_case, started_at=_now())
         self._runs[thread_id] = record
         record.task = asyncio.get_running_loop().create_task(
@@ -219,8 +228,15 @@ class BatchService:
             record.finished_at = _now()
 
     async def status(self, batch_id: str) -> BatchStatus:
-        run = self._runs.get(self._thread(batch_id))
+        thread_id = self._thread(batch_id)
+        run = self._runs.get(thread_id)
+        before = run.state if run else None
         snapshot = await self.snapshot(batch_id)
+        if run is not self._runs.get(thread_id) or (run and run.state != before):
+            # A run started or ended during the read; its checkpoint is written
+            # before its record changes, so a second read is current.
+            run = self._runs.get(thread_id)
+            snapshot = await self.snapshot(batch_id)
         if run is None and snapshot is None:
             raise BatchNotFound("not found")
         return BatchStatus(batch_id=batch_id, run=run, snapshot=snapshot)

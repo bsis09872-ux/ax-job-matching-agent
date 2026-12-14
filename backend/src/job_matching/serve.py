@@ -52,7 +52,7 @@ if TYPE_CHECKING:
 DEFAULT_ENV_FILE = wiring.REPOSITORY_ROOT / ".env"
 
 
-def _as_host_header(host: str) -> str:
+def as_host_header(host: str) -> str:
     """``::1`` -> ``[::1]``: the form an IPv6 literal takes in a Host header."""
     try:
         if ipaddress.ip_address(host.strip("[]")).version == 6:
@@ -64,13 +64,15 @@ def _as_host_header(host: str) -> str:
 
 def host_allowlist(server: ApiServerSettings) -> list[str]:
     """Host values the app accepts, compared exactly; a non-loopback bind must name them."""
-    listed = [_as_host_header(h) for h in server.listed_hosts()]
+    listed = [as_host_header(h) for h in server.listed_hosts()]
     if any("*" in h for h in listed):
         raise ConfigurationError(
             "JOB_MATCHING_API_ALLOWED_HOSTS takes exact host names, no wildcard"
         )
     if is_loopback(server.host):
-        return list(dict.fromkeys([*LOOPBACK_HOSTS, *listed]))
+        # The bind address itself too (e.g. 127.0.0.2), as clients address it.
+        bind = as_host_header(server.host)
+        return list(dict.fromkeys([*LOOPBACK_HOSTS, bind, *listed]))
     if not listed:
         raise ConfigurationError(
             "JOB_MATCHING_API_ALLOWED_HOSTS must list the Host values "
@@ -149,7 +151,7 @@ def main(
         allowed_origins=local_origins(hosts, server.port),
     )
     print(
-        f"serving http://{_as_host_header(server.host)}:{server.port}/docs",
+        f"serving http://{as_host_header(server.host)}:{server.port}/docs",
         file=sys.stderr,
     )
     return 0 if serve(app, host=server.host, port=server.port) else 1
