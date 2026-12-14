@@ -27,7 +27,7 @@ uv run --locked python -m job_matching.serve --cards-dir <카드 폴더> \
 ```
 
 - `.env`는 `override=False`로 읽는다. 실제 서버의 설정은 [Evaluation Run Guide](evaluation-run-guide.md) §1과 같다.
-- 바인딩: `JOB_MATCHING_API_HOST`(기본 `127.0.0.1`), `JOB_MATCHING_API_PORT`(기본 `8000`). 이 두 값과 `JOB_MATCHING_API_ALLOWED_HOSTS`는 지금 `serve.py` 안에서만 읽는다(공통 설정 이관은 후속).
+- 바인딩: `JOB_MATCHING_API_HOST`(기본 `127.0.0.1`), `JOB_MATCHING_API_PORT`(기본 `8000`). 세 값(`JOB_MATCHING_API_ALLOWED_HOSTS` 포함)은 `shared.config.ApiServerSettings`가 읽고 `.env.example`에 있다. `JOB_MATCHING_DEEP_AGENT_ENABLED=true`이면 CLI와 똑같이 시작 단계(lifespan)에서 멈춘다.
 - 설정이 빠지면(정책 폴더, 체크포인트, `DATABASE_URL`, 모델, 재시도 값, 카드 폴더, 비루프백 허용 목록) **아무것도 열기 전에** 빠진 이름을 알리고 exit 1로 멈춘다. Drive · KorDoc · 체크포인트 연결 실패는 lifespan에서 나고 uvicorn이 시작을 멈춘다(exit 1).
 - Swagger UI: `http://127.0.0.1:8000/docs`, OpenAPI: `/openapi.json`.
 - 프로세스 하나, uvicorn worker 하나로만 띄운다(§4).
