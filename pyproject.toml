@@ -33,6 +33,10 @@ dependencies = [
     # OpenAI chat model for the judges, reviewer and question drafter (Responses API).
     # 1.8.8 is the newest release that accepts the locked langchain-core 1.9.2.
     "langchain-openai>=1.8.8",
+    # HTTP entry point (WBS 5.1, python -m job_matching.serve): FastAPI app and its
+    # ASGI server. uvicorn was already installed through mcp; no [standard] extra.
+    "fastapi>=0.168.0",
+    "uvicorn>=0.56.0",
 ]
 
 [project.optional-dependencies]

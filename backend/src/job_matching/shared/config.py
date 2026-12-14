@@ -94,6 +94,30 @@ class MCPServerSettings(BaseSettings):
         return [h.strip() for h in self.allowed_hosts.split(",") if h.strip()]
 
 
+class ApiServerSettings(BaseSettings):
+    """Where the batch API listens: JOB_MATCHING_API_* (python -m job_matching.serve).
+
+    Loopback by default; the API has no authentication. A non-loopback host must
+    list the Host header values it accepts (checked in the serve root).
+    """
+
+    model_config = SettingsConfigDict(env_prefix="JOB_MATCHING_API_", extra="ignore")
+
+    host: str = "127.0.0.1"
+    port: int = Field(default=8000, ge=1, le=65535)
+    allowed_hosts: str = ""
+
+    @field_validator("host", "port", mode="before")
+    @classmethod
+    def _blank_is_default(cls, value: Any, info: ValidationInfo) -> Any:
+        if isinstance(value, str) and not value.strip():
+            return cls.model_fields[info.field_name].default
+        return value
+
+    def listed_hosts(self) -> list[str]:
+        return [h.strip() for h in self.allowed_hosts.split(",") if h.strip()]
+
+
 class SalaryMCPSettings(MCPServerSettings):
     """Salary reference MCP server (WBS 4.1): SALARY_MCP_* variables."""
 

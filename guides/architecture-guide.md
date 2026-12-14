@@ -31,7 +31,8 @@ ax-job-matching-agent/
 │   │   │   ├── graph/                           구현 (batch.py, applicant.py, consensus.py, state.py, runtime.py,
 │   │   │   │                                          judges.py — 평가자·충돌 검토, questions.py — 예상 질문, wiring 미연결,
 │   │   │   │                                          exploration.py — Deep Agent 탐색 연결, 기본 비활성)
-│   │   │   └── use_cases/                       구현 (policies.py, batch.py, batch_report.py — 화면용 결과 JSON)
+│   │   │   └── use_cases/                       구현 (policies.py, batch.py, batch_report.py — 화면용 결과 JSON,
+│   │   │                                              batch_status.py — 저장된 배치 상태 읽기)
 │   │   ├── infrastructure/
 │   │   │   ├── mcp/                             구현 (client.py, server.py, errors.py — MCP 공통)
 │   │   │   ├── drive/                           구현 (google_drive.py, google_drive_mcp.py, source.py — MCP 기본, Drive API 보완)
@@ -49,15 +50,16 @@ ax-job-matching-agent/
 │   │   │   ├── privacy/rule_masker.py           구현 (규칙 기반 개인정보 마스킹)
 │   │   │   ├── cards/local_files.py             구현 (로컬 폴더 카드 저장소 — Notion 쓰기 승인 전)
 │   │   │   └── persistence/                     예정
-│   │   ├── presentation/                        예정 (api/, web/, templates/, static/)
+│   │   ├── presentation/                        api/ 구현 (FastAPI 배치 API), preview.py · templates/ (Jinja2 화면 미리보기), web/ 예정
 │   │   ├── shared/                              구현 (config.py, errors.py, aio.py)
 │   │   ├── wiring.py                            구현
 │   │   ├── mcp_servers.py                       구현 (자체 MCP 서버 진입점)
 │   │   ├── checkpoints.py                       구현 (체크포인트 테이블 관리 명령)
 │   │   ├── notion_schema.py                     구현 (Notion 카드 DB 속성 dry-run · DEV 추가 명령)
 │   │   ├── drive_auth.py                        구현 (팀원별 Drive OAuth 인증·연결 검증 명령)
-│   │   ├── demo/                                구현 (합성 데이터 로컬 배치 — 운영 경로에서 쓰지 않음)
-│   │   └── evaluate.py                          구현 (실제 평가 배치 명령)
+│   │   ├── demo/                                구현 (합성 데이터 로컬 배치·serve.py 합성 API 서버 — 운영 경로에서 쓰지 않음)
+│   │   ├── evaluate.py                          구현 (실제 평가 배치 명령)
+│   │   └── serve.py                             구현 (배치 API 서버 진입점)
 │   └── tests/
 │       ├── conftest.py                          오프라인 가드
 │       ├── fixtures/policy/                     가짜 정책 값 (실제 정책 파일과 같은 이름·모양)
@@ -88,9 +90,10 @@ ax-job-matching-agent/
 | notion_schema | Notion 카드 DB 속성 비교 명령. 기본 dry-run(DEV·PROD), `--apply`는 DEV에서 빠진 속성·선택지를 추가하고 PROD는 쓰기 잠금으로 거부한다([Notion Schema Guide](notion-schema-guide.md)). `.env`를 `override=False`로 읽는다 | wiring, shared, infrastructure.notion |
 | drive_auth | Drive OAuth 인증·확인·연결 검증 명령(`login`, `check`, `verify`). `infrastructure/drive/google_drive.py`의 `authenticate`를 재사용하고 브라우저 동의와 터미널 승인 단계만 넘긴다 | wiring, infrastructure.drive, shared |
 | evaluate | 실제 평가 배치 명령(`run`, `resume`, `show`). `wiring.open_evaluation_deps`로 운영 협력자를 조립하고 카드는 기본 로컬 폴더, `--publisher notion`이면 `wiring.build_card_publisher`로 Notion MCP 서버에 쓴다. 결과는 `synthetic: false`인 `BatchReport`다([Evaluation Run Guide](evaluation-run-guide.md)) | wiring, application, infrastructure.cards, shared |
+| serve | 배치 API 서버(`python -m job_matching.serve`). `evaluate`와 같은 준비·조립 함수(`evaluate.prepare_production_run`·`open_production_graph`·`add_run_options`)를 써서 듣기 전에 설정을 검증하고, lifespan에서 한 번 열어 `presentation/api`의 앱에 넘긴다. 루프백 기본, uvicorn worker 하나([API Serving Guide](api-serving-guide.md)) | wiring, evaluate, application, presentation.api, infrastructure.mcp.client, shared |
 | demo | 합성 지원자와 결정론적 대역으로 실제 그래프·유스케이스를 돌리는 로컬 배치 명령(`run`, `resume`, `show`, `schema`). 결과는 `synthetic: true`인 `BatchReport` JSON이다 | wiring, application, domain, shared |
 
-의존 방향과 금지 import는 `backend/tests/test_architecture.py`가 검사한다. `wiring`, `mcp_servers`, `checkpoints`, `drive_auth`, `demo`, `evaluate`, `notion_schema`는 조립 계층이라 어느 계층도 import하지 않는다. 운영 조립 모듈(`wiring`, `mcp_servers`, `checkpoints`, `drive_auth`, `evaluate`, `notion_schema`)은 `demo`를 import하지 않는다.
+의존 방향과 금지 import는 `backend/tests/test_architecture.py`가 검사한다. `wiring`, `mcp_servers`, `checkpoints`, `drive_auth`, `demo`, `evaluate`, `notion_schema`, `serve`는 조립 계층이라 어느 계층도 import하지 않는다. 운영 조립 모듈(`wiring`, `mcp_servers`, `checkpoints`, `drive_auth`, `evaluate`, `notion_schema`, `serve`)은 `demo`를 import하지 않는다.
 
 ## 3. 실행 흐름과 LangGraph · Deep Agents 경계
 
@@ -343,7 +346,7 @@ ax-job-matching-agent/
 - Drive 서비스 인증의 중앙화 — MCP는 폴더를 소유한 계정에서만 다운로드까지 된다. 운영 폴더를 어느 계정이 소유하고 백엔드가 어떤 인증으로 읽을지, Drive API 보완 경로를 운영에서도 켤지
 - Deep Agent 호출 조건, 횟수, 예산 값, 허용 도구, 프롬프트 이름, 문서 참조 형식, 새 근거의 사실 종류·기준 연결 (어댑터·그래프 연결은 구현, 값과 출처가 정해질 때까지 운영 활성화 차단)
 - 문서 파서 선택과 연동 방식, 글자 추출 실패 기준의 값(평가 정책의 `min_text_chars`)
-- API 형태 (배치 실행, 재선별, 결과 조회)와 평가 결과 판 식별 방식
+- API 형태 (배치 실행, 재선별, 결과 조회)와 평가 결과 판 식별 방식 — 실행·조회·재개는 제안 구현([API Serving Guide](api-serving-guide.md)), 재선별은 유스케이스가 없어 미구현
 - Notion 카드에서 뒤로 미룬 것 — [Notion Card Design](../lab/docs/notion-card-design.md) §8. 속성 15개, 본문 여덟 묶음, 발행 규칙, 템플릿 위치(`application/`)는 그 문서로 확정했다
 - Langfuse 프롬프트 이름(평가자 둘·Screening·Chair·질문)과 등록 상태
 - 마스킹 잔여 위험 — 이름표 없이 쓴 다른 사람 이름·주소, 개인 계정이 드러나는 링크(GitHub 등)를 가릴지. 지금은 규칙 기반이고 링크는 근거라 남긴다
