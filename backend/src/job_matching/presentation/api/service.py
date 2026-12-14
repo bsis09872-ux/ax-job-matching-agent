@@ -12,6 +12,9 @@ Execution model (guides/api-serving-guide.md):
 - One run per batch thread at a time. The registry claim happens with no await
   between check and claim, and the use cases keep their own per-thread guard
   (``BatchBusy``). Both are per process: run a single worker only.
+- One active batch per server (MVP): a start or resume while another batch runs
+  is refused (``ServerBusy``). Applicants inside the running batch are still
+  processed in parallel as the graph settings say; the CLI is unaffected.
 - Errors kept for a run are the exception type name only, never its message,
   so no document text, personal data or token can reach a response or a log.
 """
@@ -61,6 +64,14 @@ class PoliciesChanged(BatchError):
     """resume under policies other than the ones the batch started with."""
 
 
+class BatchNotStarted(BatchError):
+    """resume of a batch whose run here failed before its first checkpoint."""
+
+
+class ServerBusy(BatchError):
+    """Another batch is running in this server; one at a time (MVP)."""
+
+
 @dataclass
 class RunRecord:
     use_case: RunUseCase
@@ -96,11 +107,15 @@ class BatchService:
         *,
         synthetic: bool,
         tracer: RunTracer = NO_TRACING,
+        max_active: int = 1,
     ) -> None:
+        if max_active < 1:
+            raise ValueError("max_active must be at least 1")
         self.graph = graph
         self.bundle = bundle
         self.synthetic = synthetic
         self.tracer = tracer
+        self.max_active = max_active
         self._runs: dict[str, RunRecord] = {}
 
     def _thread(self, batch_id: str) -> str:
@@ -109,6 +124,14 @@ class BatchService:
     def _busy(self, thread_id: str) -> bool:
         run = self._runs.get(thread_id)
         return run is not None and run.state == "running"
+
+    def _check_free(self, thread_id: str) -> None:
+        """Refuse a run on a busy batch, or any run while the server is full."""
+        if self._busy(thread_id):
+            raise BatchBusy("busy")
+        active = sum(1 for r in self._runs.values() if r.state == "running")
+        if active >= self.max_active:
+            raise ServerBusy("server busy")
 
     async def snapshot(self, batch_id: str) -> BatchSnapshot | None:
         return await inspect_batch(
@@ -140,6 +163,8 @@ class BatchService:
             raise BatchBusy("busy")
         snapshot = await self.snapshot(batch_id)
         if snapshot is None:
+            if thread_id in self._runs:  # failed before its first checkpoint
+                raise BatchNotStarted("not started")
             raise BatchNotFound("not found")
         if not snapshot.same_policies:
             raise PoliciesChanged("policies changed")
@@ -158,9 +183,10 @@ class BatchService:
         use_case: RunUseCase,
         run: Callable[[], Awaitable[object]],
     ) -> None:
-        # Re-checked after the awaits above; no await from here to the claim.
-        if self._busy(thread_id):
-            raise BatchBusy("busy")
+        # Checked again after the awaits above, now with the server-wide limit
+        # (so a finished or missing batch still answers as such); no await from
+        # here to the claim.
+        self._check_free(thread_id)
         record = RunRecord(use_case=use_case, started_at=_now())
         self._runs[thread_id] = record
         record.task = asyncio.get_running_loop().create_task(

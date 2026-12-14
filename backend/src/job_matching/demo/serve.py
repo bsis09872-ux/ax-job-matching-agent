@@ -24,9 +24,9 @@ from job_matching import serve, wiring
 from job_matching.demo import DEMO_SETTINGS, demo_deps
 from job_matching.demo.__main__ import FIXTURE_POLICIES
 from job_matching.demo.applications import demo_batch
-from job_matching.presentation.api.app import create_app
+from job_matching.presentation.api.app import create_app, local_origins
 from job_matching.presentation.api.service import BatchService
-from job_matching.shared.config import CheckpointSettings
+from job_matching.shared.config import ApiServerSettings, CheckpointSettings
 from job_matching.shared.errors import JobMatchingError
 
 
@@ -68,7 +68,7 @@ def main(
     if env_file is not None:
         load_dotenv(env_file, override=False)
     try:
-        server = serve.ApiServerSettings()
+        server = ApiServerSettings()
         hosts = serve.host_allowlist(server)
         checkpoints = CheckpointSettings().model_copy(
             update={"checkpointer": args.checkpointer}
@@ -80,7 +80,9 @@ def main(
         print(f"error: {e}", file=sys.stderr)
         return 1
     app = create_app(
-        lambda: open_demo_service(args.policy_dir, checkpoints), allowed_hosts=hosts
+        lambda: open_demo_service(args.policy_dir, checkpoints),
+        allowed_hosts=hosts,
+        allowed_origins=local_origins(hosts, server.port),
     )
     print(
         f"serving (synthetic) http://{server.host}:{server.port}/docs", file=sys.stderr

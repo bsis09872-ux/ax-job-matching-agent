@@ -9,9 +9,22 @@ Endpoints: ``/health/live``, ``/health/ready``, ``POST /api/batches`` (202),
 ``GET /api/batches/{batch_id}``, ``GET /api/batches/{batch_id}/report``,
 ``POST /api/batches/{batch_id}/resume`` (202, or 200 when already finished).
 Swagger UI is at ``/docs``.
+
+Local-only guards, outermost first (guides/api-serving-guide.md):
+
+- every unexpected exception ends here as a fixed 500 body; the log gets the
+  method and the exception type name, never its message or traceback;
+- the Host header must be one of the allowed hosts, compared exactly
+  (DNS rebinding protection);
+- a request that changes state (POST, PUT, PATCH, DELETE) carrying an Origin
+  header is refused unless that Origin is exactly one of the server's own
+  origins; ``null`` is always refused. Clients that send no Origin (curl,
+  scripts, the CLI) work as before.
 """
 
-from collections.abc import AsyncIterator, Callable, Sequence
+import logging
+import re
+from collections.abc import AsyncIterator, Callable, Iterable, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import UTC, datetime
 from typing import Annotated
@@ -19,7 +32,9 @@ from typing import Annotated
 from fastapi import Depends, FastAPI, Path, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.datastructures import Headers
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from job_matching.application.use_cases.batch import BatchBusy, BatchError
 from job_matching.application.use_cases.batch_report import BatchReport
@@ -40,9 +55,11 @@ from job_matching.presentation.api.schemas import (
 from job_matching.presentation.api.service import (
     BatchExists,
     BatchNotFound,
+    BatchNotStarted,
     BatchService,
     BatchStatus,
     PoliciesChanged,
+    ServerBusy,
 )
 from job_matching.shared.errors import (
     ConfigurationError,
@@ -50,27 +67,131 @@ from job_matching.shared.errors import (
     PromptUnavailable,
 )
 
+logger = logging.getLogger(__name__)
+
 ServiceOpener = Callable[[], AbstractAsyncContextManager[BatchService]]
 
-# Host header values a loopback bind accepts (DNS rebinding protection).
-LOOPBACK_HOSTS = ("127.0.0.1", "localhost")
+# Host header values a loopback bind accepts (DNS rebinding protection). An IPv6
+# literal is written as it appears in a Host header: in brackets.
+LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "[::1]")
+
+# Methods that never change state; every other one is checked for its Origin.
+_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+# host[:port]; host is a bracketed IPv6 literal or a name / IPv4 address.
+_HOST_HEADER = re.compile(r"(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(?::[0-9]{1,5})?")
 
 BatchId = Annotated[
     str, Path(pattern=BATCH_ID_PATTERN, max_length=BATCH_ID_MAX, examples=["b1"])
 ]
 
 _RESPONSES = {
+    403: {"model": ErrorBody, "description": "Origin is not this server's own"},
     404: {"model": ErrorBody, "description": "No such batch"},
     409: {
         "model": ErrorBody,
-        "description": "Batch busy, already existing or started under other policies",
+        "description": "Batch or server busy, batch existing, not started "
+        "or started under other policies",
     },
 }
 
 
-def _error(code: int, error: str, message: str, **extra) -> JSONResponse:
+def _error(
+    code: int, error: str, message: str, *, headers=None, **extra
+) -> JSONResponse:
     body = ErrorBody(error=error, message=message, **extra)
-    return JSONResponse(body.model_dump(), status_code=code)
+    return JSONResponse(body.model_dump(), status_code=code, headers=headers)
+
+
+def local_origins(hosts: Iterable[str], port: int) -> list[str]:
+    """The exact Origin values a browser sends for pages this server serves.
+
+    ``hosts`` are Host header values as the app accepts them (IPv6 in
+    brackets). Port 80 is also listed without the port, as browsers omit it.
+    """
+    origins = []
+    for host in hosts:
+        origins.append(f"http://{host}:{port}")
+        if port == 80:
+            origins.append(f"http://{host}")
+    return list(dict.fromkeys(o.lower() for o in origins))
+
+
+class _ContainErrors:
+    """Turn any unexpected exception into the fixed 500 body.
+
+    Starlette's own handler for ``Exception`` re-raises after responding, so the
+    server would log the message and traceback; this layer never lets one out.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        started = False
+
+        async def tracked(message: Message) -> None:
+            nonlocal started
+            if message["type"] == "http.response.start":
+                started = True
+            await send(message)
+
+        try:
+            await self.app(scope, receive, tracked)
+        except Exception as error:  # noqa: BLE001 - logged as a type name only
+            logger.error(
+                "request failed: %s (%s)", scope["method"], type(error).__name__
+            )
+            if not started:
+                await _error(500, "internal_error", "Internal error")(
+                    scope, receive, send
+                )
+
+
+class _LocalOnly:
+    """Exact Host allowlist, and exact Origin match for state-changing requests."""
+
+    def __init__(
+        self, app: ASGIApp, *, hosts: Sequence[str], origins: Sequence[str]
+    ) -> None:
+        self.app = app
+        self.hosts = frozenset(h.lower() for h in hosts)
+        self.origins = frozenset(o.lower() for o in origins)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        headers = Headers(scope=scope)
+        if not self._host_allowed(headers.getlist("host")):
+            await _error(400, "invalid_host", "Host header not allowed")(
+                scope, receive, send
+            )
+            return
+        if scope["method"] not in _SAFE_METHODS and not self._origin_allowed(
+            headers.getlist("origin")
+        ):
+            await _error(403, "origin_not_allowed", "Cross-origin request refused")(
+                scope, receive, send
+            )
+            return
+        await self.app(scope, receive, send)
+
+    def _host_allowed(self, values: list[str]) -> bool:
+        if len(values) != 1:
+            return False
+        match = _HOST_HEADER.fullmatch(values[0])
+        return match is not None and match.group(1).lower() in self.hosts
+
+    def _origin_allowed(self, values: list[str]) -> bool:
+        if not values:
+            return True  # not a browser request: curl, scripts, the CLI
+        if len(values) != 1:
+            return False
+        return values[0].lower() in self.origins  # "null" is never listed
 
 
 def _install_error_handlers(app: FastAPI) -> None:
@@ -112,6 +233,20 @@ def _install_error_handlers(app: FastAPI) -> None:
             "Policies changed since this batch started; start a new batch",
         )
 
+    @app.exception_handler(BatchNotStarted)
+    async def not_started(_request: Request, _exc: BatchNotStarted) -> JSONResponse:
+        return _error(
+            409,
+            "batch_not_started",
+            "Nothing was saved for this batch; start it again with the same ID",
+        )
+
+    @app.exception_handler(ServerBusy)
+    async def server_busy(_request: Request, _exc: ServerBusy) -> JSONResponse:
+        return _error(
+            409, "server_busy", "Another batch is running; try again when it ends"
+        )
+
     @app.exception_handler(BatchError)
     async def conflict(_request: Request, _exc: BatchError) -> JSONResponse:
         return _error(
@@ -126,9 +261,24 @@ def _install_error_handlers(app: FastAPI) -> None:
             503, "not_configured", "The service is not configured for this operation"
         )
 
-    @app.exception_handler(Exception)
-    async def internal(_request: Request, _exc: Exception) -> JSONResponse:
-        return _error(500, "internal_error", "Internal error")
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error(
+        _request: Request, exc: StarletteHTTPException
+    ) -> JSONResponse:
+        # Fixed text per status; exc.detail is not echoed.
+        error, message = _HTTP_ERRORS.get(
+            exc.status_code, ("http_error", "The request failed")
+        )
+        return _error(exc.status_code, error, message, headers=exc.headers)
+
+    # Everything else is turned into a 500 by _ContainErrors, outside the router.
+
+
+_HTTP_ERRORS = {
+    400: ("bad_request", "The request could not be read"),
+    404: ("not_found", "No such resource"),
+    405: ("method_not_allowed", "Method not allowed for this resource"),
+}
 
 
 def get_service(request: Request) -> BatchService:
@@ -181,9 +331,16 @@ def _accepted(
 
 
 def create_app(
-    open_service: ServiceOpener, *, allowed_hosts: Sequence[str] = LOOPBACK_HOSTS
+    open_service: ServiceOpener,
+    *,
+    allowed_hosts: Sequence[str] = LOOPBACK_HOSTS,
+    allowed_origins: Sequence[str] = (),
 ) -> FastAPI:
-    """Build the app; nothing is opened until the server runs the lifespan."""
+    """Build the app; nothing is opened until the server runs the lifespan.
+
+    ``allowed_origins`` are the server's own origins (``local_origins``): a
+    state-changing request with any other Origin header is refused.
+    """
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -200,7 +357,9 @@ def create_app(
         summary="Start, follow and resume evaluation batches. Local use only.",
         lifespan=lifespan,
     )
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(allowed_hosts))
+    # The last one added is the outermost: _ContainErrors wraps everything.
+    app.add_middleware(_LocalOnly, hosts=allowed_hosts, origins=allowed_origins)
+    app.add_middleware(_ContainErrors)
     _install_error_handlers(app)
     responses = _RESPONSES
 
@@ -228,7 +387,7 @@ def create_app(
         status_code=status.HTTP_202_ACCEPTED,
         response_model=BatchAccepted,
         tags=["batches"],
-        responses={409: responses[409]},
+        responses={403: responses[403], 409: responses[409]},
     )
     async def start(
         body: StartBatchRequest, service: Service, request: Request, response: Response

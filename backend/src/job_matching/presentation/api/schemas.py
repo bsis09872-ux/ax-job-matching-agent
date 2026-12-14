@@ -71,7 +71,9 @@ class CheckpointView(BaseModel):
 
 class BatchStatusResponse(BaseModel):
     """running     — a run is going in this process
-    failed      — the last run in this process ended with an error; resume it
+    failed      — the last run in this process ended with an error; resume it,
+                  or, when ``checkpoint.exists`` is false (it failed before
+                  anything was saved), start it again with the same ID
     interrupted — the checkpoint stopped part way and nothing runs (e.g. after
                   a restart); resume it
     finished    — the stored run reached its end; ``report`` is final
