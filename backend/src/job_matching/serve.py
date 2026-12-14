@@ -28,32 +28,17 @@ import argparse
 import sys
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from dotenv import load_dotenv
-from pydantic import Field
-from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from job_matching import evaluate, wiring
-from job_matching.application.contracts import CardPublisher
-from job_matching.application.graph.runtime import GraphSettings
-from job_matching.application.ports import PromptProvider, SalaryReference
-from job_matching.application.tracing import RunTracer
-from job_matching.application.use_cases.policies import PolicyBundle
 from job_matching.infrastructure.mcp.client import is_loopback
 from job_matching.presentation.api.app import LOOPBACK_HOSTS, create_app
 from job_matching.presentation.api.service import BatchService
 from job_matching.shared import aio
-from job_matching.shared.config import (
-    CheckpointSettings,
-    KordocRuntimeSettings,
-    LLMSettings,
-    PromptNames,
-    SalaryMCPSettings,
-    Settings,
-)
+from job_matching.shared.config import ApiServerSettings
 from job_matching.shared.errors import ConfigurationError, JobMatchingError
 
 if TYPE_CHECKING:
@@ -62,100 +47,39 @@ if TYPE_CHECKING:
 DEFAULT_ENV_FILE = wiring.REPOSITORY_ROOT / ".env"
 
 
-class ApiServerSettings(BaseSettings):
-    """Where the API listens: JOB_MATCHING_API_* (proposal: shared/config.py)."""
-
-    model_config = SettingsConfigDict(env_prefix="JOB_MATCHING_API_", extra="ignore")
-
-    host: str = "127.0.0.1"
-    port: int = Field(default=8000, ge=1, le=65535)
-    # Comma-separated Host header values; required only for a non-loopback bind.
-    allowed_hosts: str = ""
-
-    def host_allowlist(self) -> list[str]:
-        """Host values the app accepts; a non-loopback bind must name them."""
-        listed = [h.strip() for h in self.allowed_hosts.split(",") if h.strip()]
-        if is_loopback(self.host):
-            return list(dict.fromkeys([*LOOPBACK_HOSTS, *listed]))
-        if not listed:
-            raise ConfigurationError(
-                "JOB_MATCHING_API_ALLOWED_HOSTS must list the Host values "
-                "a non-loopback JOB_MATCHING_API_HOST accepts"
-            )
-        return listed
+def host_allowlist(server: ApiServerSettings) -> list[str]:
+    """Host values the app accepts; a non-loopback bind must name them."""
+    listed = server.listed_hosts()
+    if is_loopback(server.host):
+        return list(dict.fromkeys([*LOOPBACK_HOSTS, *listed]))
+    if not listed:
+        raise ConfigurationError(
+            "JOB_MATCHING_API_ALLOWED_HOSTS must list the Host values "
+            "a non-loopback JOB_MATCHING_API_HOST accepts"
+        )
+    return listed
 
 
 def parser() -> argparse.ArgumentParser:
     """The evaluate run options that shape the graph and the card publisher."""
     p = argparse.ArgumentParser(prog="python -m job_matching.serve")
-    p.add_argument("--publisher", choices=("local", "notion"), default="local")
-    p.add_argument("--cards-dir", type=Path, help="required with --publisher local")
-    p.add_argument("--io-retries", type=int)
-    p.add_argument("--llm-retries", type=int)
-    p.add_argument("--output-fix-attempts", type=int)
-    p.add_argument("--backoff-seconds", type=float, default=0.0)
-    p.add_argument("--api-fallback", action="store_true")
+    evaluate.add_run_options(p)
     return p
 
 
-@dataclass(frozen=True)
-class Prepared:
-    """Everything validated before the server listens; nothing opened yet."""
-
-    bundle: PolicyBundle
-    checkpoints: CheckpointSettings
-    llm: LLMSettings
-    graph_settings: GraphSettings
-    publisher: CardPublisher
-    salary: SalaryReference
-    prompts: PromptProvider
-    tracer: RunTracer
-    api_fallback: bool
-
-
-def prepare(args: argparse.Namespace) -> Prepared:
+def prepare(args: argparse.Namespace) -> evaluate.ProductionRun:
     """Same settings and order as ``evaluate run``; no network request."""
-    settings = Settings()
-    if settings.policy_dir is None:
-        raise ConfigurationError("JOB_MATCHING_POLICY_DIR is not set")
-    bundle = wiring.build_policy_bundle(settings.policy_dir)
-    checkpoints = CheckpointSettings()
-    if checkpoints.require_backend() == "postgres":
-        checkpoints.require_database_url()  # checked before anything listens
-    llm = LLMSettings()
-    model_name = llm.require()[1]
-    return Prepared(
-        bundle=bundle,
-        checkpoints=checkpoints,
-        llm=llm,
-        graph_settings=evaluate.graph_settings(args, model_name),
-        publisher=evaluate.build_publisher(args),
-        salary=wiring.build_salary_reference(SalaryMCPSettings()),
-        prompts=wiring.build_prompt_provider(settings),
-        tracer=wiring.build_run_tracer(settings),
-        api_fallback=args.api_fallback,
-    )
+    run = evaluate.prepare_production_run(args)
+    if run.checkpoints.checkpointer == "postgres":
+        run.checkpoints.require_database_url()  # checked before anything listens
+    return run
 
 
 @asynccontextmanager
-async def open_service(prepared: Prepared) -> AsyncIterator[BatchService]:
+async def open_service(run: evaluate.ProductionRun) -> AsyncIterator[BatchService]:
     """Production collaborators and checkpointer for the server's lifetime."""
-    async with (
-        wiring.open_evaluation_deps(
-            publisher=prepared.publisher,
-            salary=prepared.salary,
-            prompts=prepared.prompts,
-            llm=prepared.llm,
-            names=PromptNames(),
-            kordoc=KordocRuntimeSettings(),
-            api_fallback=prepared.api_fallback,
-        ) as deps,
-        wiring.build_checkpointer(prepared.checkpoints) as saver,
-    ):
-        graph = wiring.build_graph(deps, prepared.graph_settings, saver)
-        yield BatchService(
-            graph, prepared.bundle, synthetic=False, tracer=prepared.tracer
-        )
+    async with evaluate.open_production_graph(run) as graph:
+        yield BatchService(graph, run.bundle, synthetic=False, tracer=run.tracer)
 
 
 def run_server(app: "FastAPI", *, host: str, port: int) -> bool:
@@ -190,7 +114,7 @@ def main(
         load_dotenv(env_file, override=False)
     try:
         server = ApiServerSettings()
-        hosts = server.host_allowlist()
+        hosts = host_allowlist(server)
         prepared = prepare(args)
     except JobMatchingError as e:
         print(f"error: {e}", file=sys.stderr)

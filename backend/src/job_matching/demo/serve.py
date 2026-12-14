@@ -69,7 +69,7 @@ def main(
         load_dotenv(env_file, override=False)
     try:
         server = serve.ApiServerSettings()
-        hosts = server.host_allowlist()
+        hosts = serve.host_allowlist(server)
         checkpoints = CheckpointSettings().model_copy(
             update={"checkpointer": args.checkpointer}
         )

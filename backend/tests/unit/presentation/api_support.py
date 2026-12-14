@@ -12,6 +12,7 @@ from job_matching import wiring
 from job_matching.demo import DEMO_SETTINGS
 from job_matching.demo.__main__ import FIXTURE_POLICIES
 from job_matching.presentation.api.service import BatchService
+from job_matching.shared import aio
 
 BUNDLE = wiring.build_policy_bundle(FIXTURE_POLICIES)
 DONE = ("finished", "failed", "interrupted")
@@ -66,7 +67,13 @@ def memory_saver():
 
 
 def local_client(app) -> TestClient:
-    return TestClient(app, base_url="http://127.0.0.1")
+    # Same loop as the served app (shared.aio): a selector loop on Windows, which
+    # psycopg needs; TestClient would otherwise pick the default Proactor loop.
+    return TestClient(
+        app,
+        base_url="http://127.0.0.1",
+        backend_options={"loop_factory": aio.loop_factory()},
+    )
 
 
 def wait(client: TestClient, batch_id: str, until=DONE, timeout=30.0) -> dict:

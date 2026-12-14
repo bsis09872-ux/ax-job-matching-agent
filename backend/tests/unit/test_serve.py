@@ -53,10 +53,33 @@ def test_non_loopback_bind_needs_an_allowlist(edges, tmp_path, monkeypatch, caps
         assert c.get("/health/live").status_code == 200
 
 
+def test_serve_with_deep_agent_enabled_stops_like_evaluate(
+    edges, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("JOB_MATCHING_DEEP_AGENT_ENABLED", "true")
+    fake = NoServe()
+    assert (
+        serve.main(
+            ["--cards-dir", str(tmp_path / "c"), *RUN], env_file=None, serve=fake
+        )
+        == 0
+    )
+    app = fake.calls[0][0]
+    # The lifespan opens production deps; enabling exploration has no agreed
+    # settings source, so start-up fails before Drive or KorDoc opens.
+    with pytest.raises(
+        Exception, match="Deep Agent|exploration|JOB_MATCHING_PROMPT_EXPLORER"
+    ):
+        with TestClient(app, base_url="http://127.0.0.1"):
+            pass
+    _, _, opened = edges
+    assert opened == []
+
+
 def test_loopback_is_the_default_bind():
     settings = serve.ApiServerSettings()
     assert (settings.host, settings.port) == ("127.0.0.1", 8000)
-    assert settings.host_allowlist() == ["127.0.0.1", "localhost"]
+    assert serve.host_allowlist(settings) == ["127.0.0.1", "localhost"]
 
 
 def test_missing_settings_stop_before_anything_listens(
@@ -112,8 +135,18 @@ def test_production_wiring_serves_a_real_path_batch(edges, tmp_path, monkeypatch
         status = edges_module_wait(c, "t1")
     assert status["state"] == "finished"
     assert status["report"]["synthetic"] is False
+    # Same assembly as evaluate, including the Deep Agent switch (off here).
     assert opens == [
-        ["api_fallback", "kordoc", "llm", "names", "prompts", "publisher", "salary"]
+        [
+            "api_fallback",
+            "deep_agent_enabled",
+            "kordoc",
+            "llm",
+            "names",
+            "prompts",
+            "publisher",
+            "salary",
+        ]
     ]
     assert parser.closed  # the lifespan closed the collaborators
     assert (cards / "cards.json").is_file()

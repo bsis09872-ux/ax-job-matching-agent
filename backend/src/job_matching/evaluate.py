@@ -30,10 +30,12 @@ so keep it, the cards folder and the report out of every repository:
 
 import argparse
 import sys
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml
 from dotenv import load_dotenv
@@ -43,6 +45,7 @@ from job_matching import wiring
 from job_matching.application.cards.publishing import CardPublishingService
 from job_matching.application.contracts import CardPublisher
 from job_matching.application.graph.runtime import GraphDeps, GraphSettings, Retry
+from job_matching.application.tracing import RunTracer
 from job_matching.application.use_cases.batch import (
     BatchError,
     resume_batch,
@@ -53,6 +56,7 @@ from job_matching.application.use_cases.batch_report import (
     build_batch_report,
     report_batch,
 )
+from job_matching.application.use_cases.policies import PolicyBundle
 from job_matching.domain.state import Application
 from job_matching.infrastructure.cards.local_files import LocalFileCardGateway
 from job_matching.infrastructure.drive.google_drive import (
@@ -72,15 +76,15 @@ from job_matching.shared.config import (
 )
 from job_matching.shared.errors import ConfigurationError, JobMatchingError
 
+if TYPE_CHECKING:
+    from langgraph.graph.state import CompiledStateGraph
+
 DEFAULT_ENV_FILE = wiring.REPOSITORY_ROOT / ".env"
 _APPLICATIONS = TypeAdapter(list[Application])
 
 
-def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="python -m job_matching.evaluate")
-    parser.add_argument("command", choices=("run", "resume", "show"))
-    parser.add_argument("--batch-id")
-    parser.add_argument("--applications", type=Path)
+def add_run_options(parser: argparse.ArgumentParser) -> None:
+    """Options that shape the graph and the card publisher (evaluate and serve)."""
     parser.add_argument(
         "--publisher",
         choices=("local", "notion"),
@@ -99,6 +103,14 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="read files the signed-in account does not own through the Drive API",
     )
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="python -m job_matching.evaluate")
+    parser.add_argument("command", choices=("run", "resume", "show"))
+    parser.add_argument("--batch-id")
+    parser.add_argument("--applications", type=Path)
+    add_run_options(parser)
     parser.add_argument("--out", type=Path)
     return parser
 
@@ -179,13 +191,78 @@ def _reader_deps() -> GraphDeps:
     )
 
 
-async def _execute(args: argparse.Namespace) -> BatchReport | None:
+def _policy_and_checkpoints() -> tuple[Settings, PolicyBundle, CheckpointSettings]:
     settings = Settings()
     if settings.policy_dir is None:
         raise ConfigurationError("JOB_MATCHING_POLICY_DIR is not set")
     bundle = wiring.build_policy_bundle(settings.policy_dir)
     checkpoints = CheckpointSettings()
     checkpoints.require_backend()
+    return settings, bundle, checkpoints
+
+
+@dataclass(frozen=True)
+class ProductionRun:
+    """Every setting a real run needs, checked; nothing opened yet."""
+
+    settings: Settings
+    bundle: PolicyBundle
+    checkpoints: CheckpointSettings
+    llm: LLMSettings
+    graph_settings: GraphSettings
+    publisher: CardPublisher
+    tracer: RunTracer
+    api_fallback: bool
+
+
+def prepare_production_run(
+    args: argparse.Namespace,
+    loaded: tuple[Settings, PolicyBundle, CheckpointSettings] | None = None,
+) -> ProductionRun:
+    """Settings for ``evaluate run``/``resume`` and the API server, in one order.
+
+    No network request: policy, checkpointer backend, model, retry values and
+    card publisher are checked before anything is opened.
+    """
+    settings, bundle, checkpoints = loaded or _policy_and_checkpoints()
+    llm = LLMSettings()
+    model_name = llm.require()[1]
+    return ProductionRun(
+        settings=settings,
+        bundle=bundle,
+        checkpoints=checkpoints,
+        llm=llm,
+        graph_settings=graph_settings(args, model_name),
+        publisher=build_publisher(args),
+        tracer=wiring.build_run_tracer(settings),
+        api_fallback=args.api_fallback,
+    )
+
+
+@asynccontextmanager
+async def open_production_graph(
+    run: ProductionRun,
+) -> AsyncIterator["CompiledStateGraph"]:
+    """Production collaborators and the checkpointer around one compiled graph."""
+    async with (
+        wiring.open_evaluation_deps(
+            publisher=run.publisher,
+            salary=wiring.build_salary_reference(SalaryMCPSettings()),
+            prompts=wiring.build_prompt_provider(run.settings),
+            llm=run.llm,
+            names=PromptNames(),
+            kordoc=KordocRuntimeSettings(),
+            api_fallback=run.api_fallback,
+            deep_agent_enabled=run.settings.deep_agent_enabled,
+        ) as deps,
+        wiring.build_checkpointer(run.checkpoints) as saver,
+    ):
+        yield wiring.build_graph(deps, run.graph_settings, saver)
+
+
+async def _execute(args: argparse.Namespace) -> BatchReport | None:
+    loaded = _policy_and_checkpoints()
+    _, bundle, checkpoints = loaded
 
     if args.command == "show":
         async with wiring.build_checkpointer(checkpoints) as saver:
@@ -195,31 +272,14 @@ async def _execute(args: argparse.Namespace) -> BatchReport | None:
     applications = (
         load_applications(args.applications) if args.command == "run" else None
     )
-    llm = LLMSettings()
-    model_name = llm.require()[1]
-    settings_ = graph_settings(args, model_name)
-    publisher = build_publisher(args)
-    tracer = wiring.build_run_tracer(settings)
-    async with (
-        wiring.open_evaluation_deps(
-            publisher=publisher,
-            salary=wiring.build_salary_reference(SalaryMCPSettings()),
-            prompts=wiring.build_prompt_provider(settings),
-            llm=llm,
-            names=PromptNames(),
-            kordoc=KordocRuntimeSettings(),
-            api_fallback=args.api_fallback,
-            deep_agent_enabled=settings.deep_agent_enabled,
-        ) as deps,
-        wiring.build_checkpointer(checkpoints) as saver,
-    ):
-        graph = wiring.build_graph(deps, settings_, saver)
+    run = prepare_production_run(args, loaded)
+    async with open_production_graph(run) as graph:
         if args.command == "run":
             state = await start_batch(
-                graph, bundle, args.batch_id, applications, tracer=tracer
+                graph, bundle, args.batch_id, applications, tracer=run.tracer
             )
         else:
-            state = await resume_batch(graph, bundle, args.batch_id, tracer=tracer)
+            state = await resume_batch(graph, bundle, args.batch_id, tracer=run.tracer)
     return build_batch_report(state, synthetic=False)
 
 
