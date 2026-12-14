@@ -87,7 +87,8 @@ uv run --locked python -m job_matching.serve --cards-dir <카드 폴더> \
   | `failed` | 마지막 실행이 오류·취소로 끝났고 끝나지 않음 | `checkpoint.exists`가 true면 원인 확인 후 `resume`, false면(첫 체크포인트 전 실패) 같은 ID로 다시 `POST /api/batches` |
   | `interrupted` | 남은 단계가 있는데 실행 기록이 없음(재시작 뒤 등) | `resume` |
 
-- 같은 배치에는 한 번에 하나의 실행만 돈다. API가 등록 단계에서 확인하고(확인과 등록 사이에 await가 없다) 유스케이스도 자체 `BatchBusy` 검사를 한다. 동시에 들어온 두 번째 시작·재개는 409 `batch_busy`다.
+- 같은 배치에는 한 번에 하나의 실행만 돈다. API가 등록 단계에서 확인하고(확인과 등록 사이에 await가 없다) 유스케이스도 자체 `BatchBusy` 검사를 한다. 동시에 들어온 두 번째 시작·재개는 409 `batch_busy`다. 체크포인트를 읽는 사이에 같은 배치의 다른 실행이 시작·종료됐다면 그 확인은 낡은 것이므로 역시 409 `batch_busy`로 거절하고, 앞선 실행 기록을 덮어쓰지 않는다.
+- 상태 조회 중에 실행이 끝나면 체크포인트를 한 번 더 읽는다. 실행이 끝난 직후에 `interrupted`가 잠깐 보이지 않는다.
 - **서버당 한 번에 한 배치(MVP).** 다른 배치가 실행 중이면 새 시작·재개는 409 `server_busy`다. 이미 끝난 배치의 재개(200)와 조회는 그대로 된다. 배치 안의 지원자 병렬 처리는 그래프 설정 그대로이고, CLI와 평가 정책에는 영향이 없다. 비용·rate limit을 CLI 한 번 실행과 같은 수준으로 묶기 위한 제한이다.
 - 백그라운드 실행이 실패하면 기록은 `failed`와 예외 타입 이름만 남기고, 로그에도 배치 thread ID · 유스케이스 · 타입 이름만 쓴다. 노드 안의 외부 호출 실패는 지금처럼 `SystemIssue`(지원자 `issues`, `batch_issues`)로 결과에 남는다.
 - 종료(SIGINT 등) 시 lifespan이 진행 중인 실행을 취소하고 끝날 때까지 기다린 뒤(기록 `cancelled`) 협력자와 체크포인트 풀을 닫는다.
@@ -109,10 +110,10 @@ uv run --locked python -m job_matching.serve --cards-dir <카드 폴더> \
 
 ## 5. 보안
 
-- 기본은 루프백(`127.0.0.1`)에만 바인딩하고, Host 헤더도 `127.0.0.1`·`localhost`·`[::1]`만 정확히 일치로 받는다(DNS rebinding 방지, 그 밖은 400 `invalid_host`). `JOB_MATCHING_API_HOST=::1`도 루프백으로 동작한다.
+- 기본은 루프백(`127.0.0.1`)에만 바인딩하고, Host 헤더도 `127.0.0.1`·`localhost`·`[::1]`만 정확히 일치로 받는다(DNS rebinding 방지, 그 밖은 400 `invalid_host`). `JOB_MATCHING_API_HOST=::1`이나 `127.0.0.2` 같은 다른 루프백 주소로 바인딩하면 그 주소도 허용 Host에 자동으로 들어간다.
 - 루프백이 아닌 주소에 바인딩하려면 `JOB_MATCHING_API_ALLOWED_HOSTS`에 받을 Host 값을 적어야 하고, 없으면 시작하지 않는다(MCP 서버와 같은 규칙). 값은 정확한 이름이어야 하고 와일드카드(`*`)는 시작을 거부한다. IPv6 값은 `::1`처럼 적어도 된다. **API에는 인증이 없으므로** 루프백 밖 노출은 인증을 붙이기 전에는 하지 않는다.
 - **CSRF 방어.** 상태를 바꾸는 요청(POST·PUT·PATCH·DELETE)에 `Origin` 헤더가 있으면, 서버 자신의 Origin(허용 Host × `http` × 바인딩 포트, 예: `http://127.0.0.1:8000`) 중 하나와 **정확히** 같아야 한다. 다르거나 `null`이거나 Origin이 둘 이상이면 403 `origin_not_allowed`다. Origin이 없는 클라이언트(curl, 스크립트, CLI)는 그대로 쓸 수 있고, 같은 서버의 Swagger UI도 동작한다. 조회(GET)는 검사하지 않는다(다른 사이트는 응답을 읽을 수 없다).
-- 접근 로그는 끈다. 응답·로그에 인증 정보, 입력 값, 예외 원문을 넣지 않는다. 요청 처리 중 예상 못 한 예외는 앱 안에서 고정 500으로 끝나며 uvicorn까지 전파되지 않는다.
+- 접근 로그는 끈다. 응답·로그에 인증 정보, 입력 값, 예외 원문을 넣지 않는다. 요청 처리 중 예상 못 한 예외는 앱 안에서 고정 500으로 끝나며 uvicorn까지 전파되지 않는다. 이 보장은 **요청 처리에만** 해당한다. 서버 시작·종료(lifespan) 단계의 오류(Drive·KorDoc·체크포인트 연결 실패 등)는 CLI와 마찬가지로 uvicorn이 traceback을 남긴다. 이 시점에는 지원자 데이터가 없고, 어댑터 오류는 고정 문구다(예: PostgreSQL 연결 오류는 접속 정보를 싣지 않는다).
 - 이 API는 Jinja2 HR 화면(`presentation/preview.py`)과 아직 연결하지 않았다.
 
 ## 6. 테스트
