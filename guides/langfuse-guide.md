@@ -92,7 +92,7 @@ production Label 변경 전 팀원과 협의합니다.
 | 관측 이름 (그래프 노드 이름, Runnable 이름), 시작·종료 시각 | 노드·모델의 입력과 출력 (State, 프롬프트를 채운 글, 모델 답) |
 | 관측 종류와 수준(ERROR 여부), 오류 **타입** 이름 | 오류 **메시지**, 도구 오류 내용 |
 | 모델 이름·파라미터, 토큰 사용량 | 지원자 이름·연락처·서류 원문, 근거 구절 |
-| 세션 ID = 배치 thread ID (`batch:{posting_id}:{batch_id}`), 태그 | 허용 목록 밖의 메타데이터, 다른 OpenTelemetry 계측의 span |
+| 트레이스 이름 (`job-matching.{use_case}`), 세션 ID = 배치 thread ID (`batch:{posting_id}:{batch_id}`), 태그 | 허용 목록 밖의 메타데이터, 다른 OpenTelemetry 계측의 span |
 | 메타데이터 허용 목록: `use_case`, `posting_id`, `batch_id`, `langgraph_node`, `langgraph_step`, `ls_provider`, `ls_model_name`, `ls_model_type`, `is_langchain_root`, `prompt_name`, `prompt_version` | 지원서 ID (비식별 여부 미확정, §8.5) |
 
 세 겹으로 막습니다. 하나가 빠져도 다음 단계가 막습니다.
@@ -110,7 +110,7 @@ production Label 변경 전 팀원과 협의합니다.
 
 ### 8.3 켜는 방법
 
-`wiring.build_run_tracer(settings)`가 `JOB_MATCHING_TRACING_ENABLED`(기본 false)를 보고 tracer를 만들고, `evaluate run`·`resume`이 배치 유스케이스에 넘깁니다. 프롬프트 조회 클라이언트도 같은 `private_langfuse_client`로 만듭니다.
+`wiring.build_run_tracer(settings)`가 `JOB_MATCHING_TRACING_ENABLED`(기본 false)를 보고 tracer를 만들고, `evaluate run`·`resume`과 `python -m job_matching.serve`가 배치 유스케이스에 넘깁니다. 프롬프트 조회 클라이언트도 같은 `private_langfuse_client`로 만듭니다.
 
 1. `.env`에 Langfuse 인증 정보(`LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_BASE_URL`)가 있는지 확인합니다. 값은 커밋하지 않습니다.
 2. `LANGFUSE_MEDIA_UPLOAD_ENABLED=false`를 넣습니다.
