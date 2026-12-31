@@ -138,6 +138,8 @@ async def test_batch_trace_carries_no_applicant_content(exporter):
     spans = exporter.get_finished_spans()
     names = {span.name for span in spans}
     assert {"job-matching.start_batch", "applicant", "rank", "select"} <= names
+    root = next(span for span in spans if span.name == "job-matching.start_batch")
+    assert root.attributes["langfuse.trace.name"] == "job-matching.start_batch"
     sent = "\n".join(
         [span.name for span in spans]
         + [f"{k}={v}" for span in spans for k, v in span.attributes.items()]

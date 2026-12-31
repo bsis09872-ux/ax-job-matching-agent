@@ -166,6 +166,8 @@ class LangfuseRunTracer:
                 # One Langfuse session per batch thread groups start and resumes.
                 "langfuse_session_id": run.thread_id,
                 "langfuse_tags": [TAG, run.use_case],
+                # Stable trace name for the tracing table, dashboards and evaluators.
+                "langfuse_trace_name": f"{TAG}.{run.use_case}",
                 "use_case": run.use_case,
                 "posting_id": run.posting_id,
                 "batch_id": run.batch_id,

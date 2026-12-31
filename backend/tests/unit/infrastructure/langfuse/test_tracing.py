@@ -174,6 +174,7 @@ async def test_successful_run_sends_usage_and_metadata_but_no_content(captured):
     assert {"job-matching.start_batch", "evaluate", "check"} <= names
     root = next(s for s in spans if s.name == "job-matching.start_batch")
     assert root.attributes["session.id"] == RUN.thread_id
+    assert root.attributes["langfuse.trace.name"] == "job-matching.start_batch"
     assert set(root.attributes["langfuse.trace.tags"]) == {
         "job-matching",
         "start_batch",
